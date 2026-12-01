@@ -175,6 +175,47 @@ do
 	-- the tall, narrow build on big wheels runs into the ceiling; a very wide one into the floor
 	near(solved({ 58, -58, 58, -58 }, { -26, -26, 26, 26 }, 900, -18, 36, 75), S.fmax, 1e-9, "tall narrow build clamps at fmax")
 	near(solved({ 80, -80, 80, -80 }, { -70, -70, 70, 70 }, 2000, 0, 15, 0), S.fmin, 1e-9, "very wide soft build clamps at fmin")
+
+	-- auto bias (the firmest rear that costs no ride), on the layouts measured natively in ss_steertest.lua:
+	-- weight ahead of the wheels' middle takes a strong rear bias, weight behind takes none
+	local function tune(xs, firm)
+		local ys = { -41, -41, -41, 41, 41, 41 }
+		local function build(f, b)
+			local p = Ma.plan({ xs = xs, ys = ys, sprungMass = 1060, gravity = Mo.G, frequency = f, dampingRatio = S.zeta, mode = 1,
+				bias = b, travelAngle = 0, rideOffset = 0, overrideConstant = 0, overrideDamping = 0, overridePreload = -1 })
+			local v = { mass = 1060, h = 6, radius = 21, wheelMass = 600, stations = {} }
+			for i = 1, 6 do
+				local s = p.stations[i]
+				v.stations[i] = { x = xs[i], y = ys[i], z = -6, r = 21, k = s.constant, c = math.min(s.damping, 0.62 * 100 * 66), m = s.mass }
+			end
+			return v
+		end
+		return Mo.simpleTune(build, firm)
+	end
+	local fA, bA = tune({ 51, -21, -93, 51, -21, -93 }, 50)
+	local _, bB = tune({ 93, 21, -51, 93, 21, -51 }, 50)
+	ok(bA <= -0.5, ("weight ahead: strong rear bias (%g)"):format(bA))
+	ok(bB == 0, ("weight behind: no bias (%g)"):format(bB))
+	ok(fA >= S.fmin and fA <= S.fmax, "tuned frequency in range")
+end
+
+-- 9. Rough ground: a row of staggered bumps rocks and pitches the hull, stays bounded, settles after, and softer
+--    springs ride it more steadily (the trade-off against lean).
+do
+	local function wobble(f)
+		local F = Mo.scene(tank(f, 0.45), "rough", { bump = 6, speed = 300, spacing = 60, count = 10, stagger = 0.5 })
+		local s, n, rolled = 0, 0, 0
+		for _, fr in ipairs(F) do
+			s, n = s + fr.th ^ 2 + fr.ph ^ 2, n + 1
+			rolled = math.max(rolled, math.abs(fr.ph))
+		end
+		return math.sqrt(s / n), rolled, F
+	end
+	local soft, rs, F = wobble(1.5)
+	local firm = wobble(5)
+	ok(rs > 0, "staggered bumps roll the hull")
+	ok(soft < firm, ("softer rides a bump row more steadily: %.4f < %.4f"):format(soft, firm))
+	ok(math.abs(F[#F].th) < 0.003 and math.abs(F[#F].ph) < 0.003, "hull settles after the bumps")
 end
 
 print(("%d checks, %d failures"):format(checks, fails))

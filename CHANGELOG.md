@@ -7,6 +7,11 @@
   firmer springs than a low, wide one for the same feel (Firmness 50 is about 3 Hz on a heavy tank). Damping, travel
   and spring length are set automatically; the HUD says when a build is too tall and narrow to get any firmer.
   **Show every setting (advanced)** opens the full menu, whose values apply only while it is ticked.
+- Simple mode also sets the front/rear balance: the firmest rear that adds no bounce, dive or settling time. Measured
+  natively, a firmer rear stops a tracked vehicle turning sooner after the steering is released (about 9% less on a
+  weight-forward tank; a firmer front makes it worse). A new HUD hint says when the weight sits well ahead of the
+  wheels, which matters far more (weight 21 units ahead: ~100 degrees of extra turn, 21 behind: ~46).
+- The motion model has a "rough" scene (a row of bumps, optionally staggered left and right) for terrain studies.
 - README: a Limits section with the physics behind the trade-offs (damping vs firmness on light wheels, the softest
   spring that still holds the hull up, why lean depends on the build).
 - The lean and dive figures were about three times too small. Each wheel travels on a straight line with its tilt

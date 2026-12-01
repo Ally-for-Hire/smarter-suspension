@@ -162,6 +162,8 @@ You pick the feel; the tool works out the springs. Firmness sets how far the hul
 bounce frequency that gives that lean is solved from **your** vehicle's weight, height and wheel spread: a low, wide
 tank gets softer springs than a tall, narrow one for the same feel. Firmness 50 gives about 3 Hz on a typical heavy
 tank. Damping is 0.45 (capped on light wheels), wheels travel straight up and down, and the spring is sized to fit.
+The front/rear balance is automatic too: the rear is made as firm as it can be without costing ride (an extra bounce,
+more dive), because a firmer rear stops a tracked vehicle turning sooner when you let go of the steering.
 
 **Show every setting (advanced)** opens the full menu below. Its values are used only while it is ticked.
 
@@ -193,6 +195,19 @@ tank. Damping is 0.45 (capped on light wheels), wheels travel straight up and do
 ## Tuning
 
 - **Most builds: drag Firmness and watch LEAN in the preview.** Leans too much: firmer. Crashes over bumps: softer.
+- **There is no single best setting, only a trade-off.** Softer springs keep the hull steadier over a run of bumps;
+  firmer ones keep it flat in turns and under braking. In the tool's model, over rows of 6-unit bumps at 150 to 500
+  units/s, the hull wobbles about 1.2 degrees at 1.5 Hz, 1.55 at 3 Hz and 1.75 at 5 Hz, while a hard turn leans it
+  3.5, 0.8 and 0.3 degrees. Most of the lean is gone by 3 Hz, so going firmer buys little and costs bump comfort:
+  **Firmness 50 (about 3 Hz) is the general-use choice**, 30 to 40 for rough ground, 60 to 80 for flat maps and
+  aiming on the move.
+- **Bumps in a row:** the worst rows are the ones whose spacing matches the wheel spacing, and they shake every
+  setting about the same. Driving a little faster or slower over them helps more than any spring.
+- **Keeps turning after you let go of the steering:** measured on a 1060 kg tracked test rig, the weight's position
+  matters most. With the weight 21 units ahead of the middle of the wheels it kept turning about 100 degrees after a
+  hard turn at speed; centred about 69; 21 behind about 46. Springs change it by about 10%: a firmer rear (the simple
+  menu does this for you) and firmer springs both help, a firmer front makes it worse. The HUD says when the weight
+  sits well ahead of the wheels. A gentler steering rate (gearbox or controller) helps most of all.
 - **Advanced: start from 3.0 Hz, 0.45.** Heavy tanks feel right between 2.5 and 4 Hz. Below about 2 Hz they
   lean hard in turns: each wheel is held on a straight line with its tilt locked, so the hull leans about the
   ground, and the wheel radius adds to the lever.
@@ -235,6 +250,7 @@ it on paste, rotated pastes included. The stock GMod duplicator does not, so use
 | "damper(s) limited to stay stable on light wheels" | See [Tuning](#tuning): heavier wheels or a lower damping ratio |
 | "Centre of mass is outside the wheels" | Some wheels would lift. Move wheels outward or move weight inward |
 | "Preload is close to the spring length" | Raise Spring length in Geometry (advanced; the simple menu sizes the spring itself) |
+| "The weight sits ... ahead of the middle of the wheels" | It will keep turning after you let go of the steering. Move the wheels forward or the weight back |
 | "Firmness is at its limit for this build" | The weight is high for how far apart the wheels are. Set the wheels wider or carry weight lower |
 | "Can flip sideways (or end over end) at ... g" | The weight sits high for how far out the wheels reach. Set the wheels wider or carry weight lower; stiffer springs barely help |
 | Hull sits lower than built | Something heavy was added after building. Rebuild (E + right click again) |
@@ -249,8 +265,9 @@ it on paste, rotated pastes included. The stock GMod duplicator does not, so use
 - `luajit tests/test_stool_panel.lua` checks both menus (simple and advanced) and the switch between them.
 - `luajit tests/test_plan_simple.lua` runs the server plan in both modes on stand-in entities.
 - `selftest/zz_ss_selftest` holds physics self-tests for a dedicated server. They only run when the server's
-  `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt` or `run_pivot.txt`), so the folder
-  is safe to leave installed.
+  `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt`, `run_pivot.txt` or `run_steer.txt`),
+  so the folder is safe to leave installed. `run_steer.txt` (content `1`, `2` or `3`) measures how far a tracked rig
+  keeps turning after the steering is released, across bias, firmness, weight position and the simple menu.
 - `python tools/make_art.py` redraws every image and animation in `docs/images` (needs Pillow, Trebuchet MS and
   LuaJIT; the animations run the tool's own `motion.lua`).
 - [`DESIGN.md`](DESIGN.md) lists the visual rules.

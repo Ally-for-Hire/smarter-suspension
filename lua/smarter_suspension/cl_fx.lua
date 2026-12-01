@@ -940,11 +940,11 @@ end
 -- does for a real vehicle (sv_core.lua SS.Plan), so the preview matches what Build will make.
 local function exampleVehicle()
 	if simpleMode() then
-		local S = Motion.SIMPLE
-		local cfg = { frequency = 1, damping_ratio = S.zeta, mode = SSMath.MODE_FREQUENCY, bias = 0, override_constant = 0,
-			override_damping = 0 }
-		cfg.frequency = Motion.solveFrequency(Motion.example(SSMath.plan, cfg), Motion.targetLean(cvNum("firmness", 50)))
-		return Motion.example(SSMath.plan, cfg)
+		local function build(f, b)
+			return Motion.example(SSMath.plan, { frequency = f, damping_ratio = Motion.SIMPLE.zeta,
+				mode = SSMath.MODE_FREQUENCY, bias = b, override_constant = 0, override_damping = 0 })
+		end
+		return build(Motion.simpleTune(build, cvNum("firmness", 50)))
 	end
 	return Motion.example(SSMath.plan, {
 		frequency = mclamp(cvNum("frequency", 3), 0.1, 10), damping_ratio = cvNum("damping_ratio", 0.45),

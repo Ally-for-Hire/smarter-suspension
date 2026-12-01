@@ -83,8 +83,14 @@ ok(plan ~= nil, "simple plan builds: " .. tostring(err))
 if plan then
 	ok(plan.simple and math.abs(plan.frequency - 3.0) < 0.1, ("simple frequency about 3 Hz: %.2f"):format(plan.frequency))
 	ok(plan.angle == 0 and plan.armLength == 1000, "simple ignores travel angle and arm length")
+	-- auto bias: one of the candidates, never firmer at the front; with a rear bias the rear wheels bounce faster
+	ok(plan.bias <= 0 and plan.bias >= -0.75, ("auto bias in range: %g"):format(plan.bias))
+	if plan.bias < 0 then
+		ok(plan.stations[1].frequency > plan.stations[3].frequency, "rear (x=-71) firmer than front (x=79)")
+	end
 	for i, st in ipairs(plan.stations) do
-		ok(math.abs(st.frequency - plan.frequency) < 1e-6, "every wheel bounces at the solved rate " .. i)
+		local want = plan.frequency * math.sqrt(math.max(0.05, 1 + plan.bias * ({ -71, 4, 79, -71, 4, 79 })[i] / 79))
+		ok(math.abs(st.frequency - want) < 0.05, ("wheel %d bounces at the biased rate: %.2f vs %.2f"):format(i, st.frequency, want))
 		ok(st.constant ~= 50 and st.upLimit == nil, "simple ignores the overrides and limits " .. i)
 		ok(st.zeta <= Mo.SIMPLE.zeta + 1e-6, "simple damping is at most 0.45 (capped on light wheels) " .. i)
 		ok(st.preload < plan.springLength * 0.7 + 1e-6, "spring fits its preload " .. i)
@@ -111,6 +117,17 @@ local tp = SS.Plan(tall, tw, { advanced = 0, firmness = 80 })
 local warned = false
 for _, w in ipairs(tp.warnings) do warned = warned or w:find("Firmness is at its limit") ~= nil end
 ok(tp.frequency == Mo.SIMPLE.fmax and warned, "tall narrow build: firmness limit warning")
+
+-- weight well ahead of the wheels' middle: a hint that it will keep turning after the steering is released
+local function hasWarn(p, s) for _, w in ipairs(p.warnings) do if w:find(s, 1, true) then return true end end return false end
+ok(not hasWarn(plan, "ahead of the middle of the wheels"), "testbed 5 (weight 4 behind) gets no turn hint")
+local nose = {}
+for _, p in ipairs({ { 51, -41 }, { -21, -41 }, { -93, -41 }, { 51, 41 }, { -21, 41 }, { -93, 41 } }) do
+	nose[#nose + 1] = ent(100, Vector(p[1], p[2], -6), 21)
+end
+local np = SS.Plan(ent(1060, Vector(0, 0, 0), 20), nose, { advanced = 0, firmness = 50 })
+ok(hasWarn(np, "ahead of the middle of the wheels") and math.abs(np.weightAhead - 21) < 0.5, "weight 21 ahead gets the turn hint")
+ok(np.bias <= -0.5, ("weight ahead gets a strong rear bias: %g"):format(np.bias))
 
 print(("%d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

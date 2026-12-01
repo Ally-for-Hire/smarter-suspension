@@ -364,8 +364,9 @@ if CLIENT then
 		if not advanced then
 			section(cp, "01", "Ride")
 			rideSlider(cp, "Firmness", "firmness", 0, 100, 0)
-			note(cp, "Soft soaks up bumps but leans in turns; firm stays flat. The springs and damping are worked out "
-				.. "from your vehicle's weight, height and wheels. Watch LEAN above while you drag.")
+			note(cp, "Soft soaks up bumps but leans in turns; firm stays flat. 50 suits most maps; go softer (30-40) for "
+				.. "rough ground, firmer (60-80) for flat maps and aiming on the move. The springs, damping and front/rear "
+				.. "balance are worked out from your vehicle (rear a little firmer, so turns stop when you let go).")
 			rideSlider(cp, "Ride height", "ride_offset", -20, 20, 1)
 			note(cp, "Raise or lower the hull from where you built it.")
 			display(cp, "02")

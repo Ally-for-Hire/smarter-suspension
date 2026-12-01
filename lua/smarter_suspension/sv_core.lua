@@ -146,6 +146,8 @@ end
 
 -- Simple mode (advanced = 0): only firmness and ride_offset come from the player. Everything else takes the tested
 -- value; the frequency is solved per vehicle in SS.Plan and the spring grows to fit its preload.
+SS.TuneCache, SS.TuneCacheSize = {}, 0 -- simple-mode frequency and bias per vehicle geometry + firmness
+
 local SIMPLE_FIXED = {
 	damping_ratio = SSMotion.SIMPLE.zeta, mode = 1, bias = 0, rdamping = 1, travel_angle = 0, auto_angle = 0,
 	arm_length = 1000, spring_length = 100, radius = 0, nocollide = 1, up_limit = 0, cap_com = 0, droop_limit = 0,
@@ -223,15 +225,35 @@ function SS.Plan(base, wheels, cfg)
 	end
 	local frequency, firmLimited = math_max(0.1, num(cfg, "frequency")), false
 	if simple then
-		-- springs at 1 Hz, then the frequency that gives the chosen hard-turn lean on this vehicle's own geometry
-		local p1 = SSMath.plan({ xs = xs, ys = ys, sprungMass = mass, gravity = gravity, frequency = 1,
-			dampingRatio = num(cfg, "damping_ratio"), mode = 1, bias = 0, travelAngle = 0, rideOffset = 0,
-			overrideConstant = 0, overrideDamping = 0, overridePreload = -1 })
-		local veh1 = { mass = mass, h = 0, stations = {} }
-		for i, s in ipairs(p1.stations) do
-			veh1.stations[i] = { x = xs[i], y = ys[i], z = (centersL[i] - comL):Dot(up), r = radii[i], k = s.constant }
+		-- the frequency that gives the chosen hard-turn lean on this vehicle's own geometry, and the firmest rear
+		-- that costs no ride (motion.lua M.simpleTune); cached, since the tool re-plans every 0.4 s while held
+		local tick = (engine and engine.TickInterval and engine.TickInterval()) or (1 / 66)
+		local zs, wms, key = {}, {}, { ("%.0f|%g|%.3f"):format(mass, num(cfg, "firmness"), tick) }
+		for i, w in ipairs(list) do
+			zs[i], wms[i] = (centersL[i] - comL):Dot(up), w:GetPhysicsObject():GetMass()
+			key[#key + 1] = ("%.0f,%.0f,%.0f,%.0f,%.0f"):format(xs[i], ys[i], zs[i], radii[i], wms[i])
 		end
-		frequency = SSMotion.solveFrequency(veh1, SSMotion.targetLean(num(cfg, "firmness")))
+		key = table.concat(key, ";")
+		local hit = SS.TuneCache[key]
+		if not hit then
+			local function build(f, b)
+				local p = SSMath.plan({ xs = xs, ys = ys, sprungMass = mass, gravity = gravity, frequency = f,
+					dampingRatio = num(cfg, "damping_ratio"), mode = 1, bias = b, travelAngle = 0, rideOffset = 0,
+					overrideConstant = 0, overrideDamping = 0, overridePreload = -1 })
+				local veh = { mass = mass, h = 0, stations = {} }
+				for i, s in ipairs(p.stations) do
+					veh.stations[i] = { x = xs[i], y = ys[i], z = zs[i], r = radii[i], k = s.constant, m = s.mass,
+						c = math_min(s.damping, 0.62 * wms[i] / math_max(tick, 1e-4)) }
+				end
+				return veh
+			end
+			local f, b = SSMotion.simpleTune(build, num(cfg, "firmness"))
+			hit = { f = f, b = b }
+			SS.TuneCacheSize = SS.TuneCacheSize + 1
+			if SS.TuneCacheSize > 64 then SS.TuneCache, SS.TuneCacheSize = {}, 1 end
+			SS.TuneCache[key] = hit
+		end
+		frequency, cfg.bias = hit.f, hit.b
 		firmLimited = frequency >= SSMotion.SIMPLE.fmax - 1e-6 and num(cfg, "firmness") > 0
 	end
 	local result = SSMath.plan({
@@ -254,7 +276,7 @@ function SS.Plan(base, wheels, cfg)
 		base = base, wheels = list, forward = fwd, up = up, right = right, angle = angle,
 		comL = comL, baseComL = baseComL, mass = mass, parts = parts, parented = parented,
 		gravity = gravity, unsupported = result.unsupported, warnings = {}, stations = {}, simple = simple,
-		frequency = frequency,
+		frequency = frequency, bias = num(cfg, "bias"),
 		travelL = travelL, armL = armL,
 		armLength = math_max(50, num(cfg, "arm_length")),
 		springLength = math_max(10, num(cfg, "spring_length")),
@@ -346,6 +368,16 @@ function SS.Plan(base, wheels, cfg)
 		local sideways = tip.lat <= tip.long
 		plan.warnings[#plan.warnings + 1] = ("Can flip %s at %.1f g: the weight sits %.0f above the ground, the wheels reach only %.0f %s. Wider-set wheels or lower weight fix it; springs barely help."):format(
 			sideways and "sideways" or "end over end", worst, tip.H, sideways and tip.side or tip.ends, sideways and "to each side" or "fore and aft")
+	end
+	-- Weight ahead of the wheels' middle keeps a tracked vehicle turning after the steering is released (measured with
+	-- selftest ss_steertest.lua: weight 21 ahead kept turning ~100 deg, centred ~69, 21 behind ~46; springs change it
+	-- by ~10%). Tell the builder when it is more than 15% of the half wheelbase.
+	local xmin, xmax, xsum = math.huge, -math.huge, 0
+	for _, x in ipairs(xs) do xmin, xmax, xsum = math_min(xmin, x), math_max(xmax, x), xsum + x end
+	local ahead, half = -xsum / #xs, (xmax - xmin) / 2
+	plan.weightAhead = ahead
+	if half > 1 and ahead > 0.15 * half then
+		plan.warnings[#plan.warnings + 1] = ("The weight sits %.0f ahead of the middle of the wheels, so it keeps turning after you let go of the steering. Wheels further forward (or weight further back) make turns stop sooner."):format(ahead)
 	end
 	return plan
 end

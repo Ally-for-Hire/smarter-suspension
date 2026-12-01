@@ -135,7 +135,12 @@ function M.scene(veh, kind, opts)
 	local speed = opts.speed or M.SPEED
 	local a = (opts.g or M.HARD) * G
 	local lead = 0.35 * speed -- the bump reaches the front wheel 0.35 s in
-	local dur = kind == "bump" and (lead + (x1 - x0) + bumpLen) / speed + 2.0 or 3.6
+	-- "rough": a train of opts.count bumps every opts.spacing units; opts.stagger (0-1) shifts the right-hand side's
+	-- bumps by that fraction of the spacing, so the hull rocks as well as pitches (uneven ground)
+	local count, spacing = opts.count or 8, max(opts.spacing or 120, bumpLen)
+	local shift = (opts.stagger or 0) * spacing
+	local dur = kind == "bump" and (lead + (x1 - x0) + bumpLen) / speed + 2.0
+		or (kind == "rough" and (lead + (x1 - x0) + count * spacing + shift) / speed + 1.5 or 3.6)
 	local z, th, ph, vz, vth, vph = 0, 0, 0, 0, 0, 0
 	local frames = { kind = kind, dur = dur, bump = bumpH, bumpLen = bumpLen, speed = speed, lead = lead, front = x1 }
 	-- rollover about the outer (turn) or front (brake) wheel line: psi >= 0, inertia of the vehicle about that line
@@ -155,6 +160,11 @@ function M.scene(veh, kind, opts)
 			for i = 1, n do
 				local s = veh.stations[i]
 				if kind == "bump" then u[i], ud[i] = bumpAt(speed * t - lead - (x1 - s.x), bumpH, bumpLen)
+					ud[i] = ud[i] * speed
+				elseif kind == "rough" then
+					local sd = speed * t - lead - (x1 - s.x) - (s.y > 0 and shift or 0)
+					if sd > 0 and sd < count * spacing then u[i], ud[i] = bumpAt(sd % spacing, bumpH, bumpLen)
+					else u[i], ud[i] = 0, 0 end
 					ud[i] = ud[i] * speed
 				else u[i], ud[i] = 0, 0 end
 				local d = z + s.x * th + s.y * ph
@@ -287,6 +297,32 @@ function M.solveFrequency(veh1, leanDeg)
 	if R > 1e-6 then f2 = need / R end
 	if P > 1e-6 then f2 = max(f2, need / P) end
 	return min(M.SIMPLE.fmax, max(M.SIMPLE.fmin, sqrt(f2)))
+end
+
+-- Simple mode's front/rear balance. Measured on a dedicated server (selftest ss_steertest.lua): after a hard turn
+-- while driving forward, a tank keeps turning less when its rear springs are firmer (weight ahead of the wheels'
+-- middle: 101 deg at bias 0, 95 at -0.5, 89 at -1.0; centred: 69 / 65; weight behind: no change). So pick the
+-- firmest rear that costs no ride: try bias -0.75, -0.5, -0.25 and keep the first whose single bump adds no bounce
+-- and dives and settles within 10% of bias 0. build(f, bias) returns the vehicle planned at that frequency and bias.
+-- Returns frequency, bias.
+M.SIMPLE.biases = { -0.75, -0.5, -0.25 }
+function M.simpleTune(build, firmness)
+	local lean = M.targetLean(firmness)
+	local function at(b)
+		local f = M.solveFrequency(build(1, b), lean)
+		return f, build(f, b)
+	end
+	local f0, v0 = at(0)
+	local base = M.metrics(v0, { bump = 12 })
+	for _, b in ipairs(M.SIMPLE.biases) do
+		local f, v = at(b)
+		local mt = M.metrics(v, { bump = 12 })
+		if not mt.tips and mt.bounces <= base.bounces and mt.dive <= base.dive * 1.1 + 0.02
+			and mt.settle <= base.settle * 1.1 + 0.02 then
+			return f, b
+		end
+	end
+	return f0, 0
 end
 
 -- An example tank for previews before anything is selected: 6 wheels, 1500 kg hull, 100 kg wheels of radius 20 whose
