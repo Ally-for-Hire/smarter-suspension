@@ -240,11 +240,6 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
   Firmness cannot go further.
 - **Tipping over is geometry.** How hard a push rolls the whole vehicle is mostly `w / H`; springs barely change it.
 
-## Dupes
-
-Axles and preload depend on the pose the constraints were made in. The tool records it, and **AdvDupe2** restores
-it on paste, rotated pastes included. The stock GMod duplicator does not, so use AdvDupe2.
-
 ## Troubleshooting
 
 | Problem | Fix |
