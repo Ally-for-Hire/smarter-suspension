@@ -142,6 +142,7 @@ if SERVER then
 		view.travelL, view.armL = round(plan.travelL, 4), round(plan.armL, 4)
 		view.angle, view.comL, view.baseComL = round(plan.angle, 1), round(plan.comL, 1), round(plan.baseComL, 1)
 		view.mass, view.parts, view.parented = round(plan.mass, 0), plan.parts, plan.parented
+		view.swing = round(plan.swing or 0, 0)
 		view.ratio, view.wheelMass = round(plan.ratio, 2), round(plan.wheelMass, 0)
 		view.springLength, view.rdamping = plan.springLength, round(plan.rdamping, 2)
 		view.armLength, view.armSide = plan.armLength, plan.angle >= 0 and -1 or 1

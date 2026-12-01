@@ -83,10 +83,16 @@ The HUD warns as well. Springs barely change this: wider-set wheels or lower wei
   build. Tick **Show every setting** and open only the dropdowns you want to set: the rest stays automatic.
 - **Reads real masses.** Everything physically constrained to the baseplate counts; parented props are ignored
   (they carry no physical weight). Each wheel's load is split around the true centre of mass.
+- **Ready for old physical builds.** A physical turret (props behind a vertical axis or ball socket) counts at the
+  middle of its swing, so the hull sits level for the turret's average position and tilts the same small amount
+  whichever way it turns; Firmness allows for the turret swung out. Wheels axled to side plates or old arms are freed
+  so they ride the new springs.
+- **As stiff as heavy tanks need.** One GMod spring gives at most 50000 of stiffness, so a heavy wheel gets several
+  springs side by side, and a light hull never gets more than one physics step can follow.
 - **Holds your ride height.** Springs are preloaded so the hull settles where you built it, level.
 - **Four constraints per wheel.** One axle bearing (a rotation-only ball socket to the baseplate), two locating
-  arms, one spring. Optional bump stop and droop ropes. Rebuilding replaces the old links between that wheel and the
-  baseplate.
+  arms, one spring (several side by side on heavy wheels). Optional bump stop and droop ropes. Rebuilding replaces
+  the old links between that wheel and the hull.
 - **Tanks or cars.** Link each side's wheels so they spin together like a track (drive the hub wheel), or skip the
   bearings for car wheels that steer or have their own axles.
 - **Can set the wheel masses for you.** An optional ratio gives every wheel the same mass, a set fraction of the hull's
@@ -162,7 +168,7 @@ their own axles, should pick **Car** under **Wheels** in the tool menu: then no 
 | --- | --- |
 | AdvBallsocket, rotation only (the axle bearing; not with Car) | the wheel spins about its axle and nothing else |
 | 2 rigid ropes (1000 long by default) | hold the wheel in place but let it travel along the spring |
-| Elastic along the travel axis | spring and damper, preloaded to your ride height |
+| Elastic along the travel axis (1 to 10 side by side) | spring and damper, preloaded to your ride height. One Elastic gives at most 50000 of stiffness however high its constant is set, so a stiffer wheel gets several, each under that |
 | Rope (optional) | bump stop |
 | Rope (optional) | droop limit |
 | NoCollide between wheels that touch (if No-collide is on) | wheels that overlap their neighbours would push each other apart; with a travel angle that push tilts the hull |
@@ -178,12 +184,14 @@ their own axles, should pick **Car** under **Wheels** in the tool menu: then no 
 Rebuilding replaces what the tool built before, with one exception: the default Tank choice leaves wheel-to-wheel
 links alone, so track links you made yourself survive. To go from linked back to separate wheels, press **Remove
 suspension** first. Tank choices also clear any other constraints between those wheels
-and the baseplate (no-collides stay), so a stray weld cannot lock a spring. Car keeps your own constraints and replaces
+and the baseplate (no-collides stay), so a stray weld cannot lock a spring, and the wheels' axles, welds and springs
+on any other part of the hull (a side plate welded to it, an old suspension arm); ropes stay. The HUD says how many
+it will replace. Car keeps your own constraints and replaces
 only the ropes, springs and the tool's bearing. **Remove** takes off only what the tool builds, including the wheel
 links.
 
 The maths: each wheel's load is the least-norm split that balances the total weight and both moments about the
-sprung centre of mass. Spring `k = m (2 pi f)^2`, damping `c = 2 zeta sqrt(k m)`, preload
+sprung centre of mass (a physical turret's parts counted on its axis). Spring `k = m (2 pi f)^2`, damping `c = 2 zeta sqrt(k m)`, preload
 `load cos(angle) / k + ride offset`.
 
 ## Settings
@@ -299,6 +307,15 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
   `a` units/s². That is why Firmness solves the Hz per vehicle. Simple mode stays between 1 and 5 Hz and warns when
   Firmness cannot go further.
 - **Tipping over is geometry.** How hard a push rolls the whole vehicle is mostly `w / H`; springs barely change it.
+- **One Elastic is at most 50000 stiff**, whatever constant it is given (measured: 60000 and 150000 both act as
+  50000). The tool puts up to 10 side by side on a wheel (server setting below): 500000 a wheel, about 17 t on 12
+  wheels at 3 Hz or 38 t at 2 Hz. Heavier builds come out softer than asked and the HUD says so.
+- **A light hull cannot take very stiff, well damped springs.** The physics step can only follow motion up to a point:
+  past it the hull rattles itself apart (measured: a 1100 kg plate on 150000 a wheel did; the same on 2200 kg did not).
+  The tool checks the hull's real mass and inertia and eases the damping first, the stiffness only if it must, and
+  says so. Weight on the baseplate (not parented props) lets it be firmer.
+- **A physical turret tilts the hull** by about its weight x its reach from the axis, over the springs' roll stiffness
+  (measured on a 400 kg gun 70 out on a 2200 kg tank at 4.3 Hz: 0.17 degrees either way, as the model says).
 
 ## Server owners
 
@@ -306,6 +323,10 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
   constraints, counted under each player's constraints for cleanup and undo.
 - It only works on props the player owns when a CPPI prop protection addon is installed.
 - `smarter_suspension_max_wheels` (default 24, 0 = no limit) caps the wheels one build may take.
+- `smarter_suspension_max_springs` (default 10, 1 to 50) caps the springs side by side on one wheel. Each is one
+  entity (an edict); measured, they cost about 0.23 us each per physics step, so the limit is about entity counts:
+  a 12-wheel tank at the default adds at most 108.
+- Built suspensions are plain stock constraints: dupes paste and drive the same on a server without this addon.
 - Building is paced: constraint work is spread over ticks against a fixed budget (about 4 ms of expected work per tick,
   shared by everyone building at once), so a typical tank builds inside the click and a big one takes a few ticks
   instead of a hitch.
@@ -346,7 +367,8 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 - `luajit tests/test_wheel_cap.lua` checks the server wheel cap (`smarter_suspension_max_wheels`).
 - `selftest/zz_ss_selftest` holds physics self-tests for a dedicated server. They only run when the server's
   `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt`, `run_pivot.txt`, `run_steer.txt`,
-  `run_wheels.txt`, `run_drift.txt`, `run_mass.txt`, `run_pace.txt` or `run_lean.txt`; one at a time, since each clears the map's props), so the folder is safe to leave installed. `run_steer.txt` (content `1`, `2` or `3`) measures how
+  `run_wheels.txt`, `run_drift.txt`, `run_mass.txt`, `run_pace.txt`, `run_lean.txt`, `run_heavy.txt`, `run_stiff.txt` or
+  `run_springcost.txt`; one at a time, since each clears the map's props), so the folder is safe to leave installed. `run_steer.txt` (content `1`, `2` or `3`) measures how
   far a tracked rig keeps turning after the steering is released, across bias, firmness, weight position and the
   simple menu. `run_wheels.txt` checks the Wheels choices (linked sides spin together and drive from the hub, car
   wheels keep the builder's own constraints) and live rebuilds. `run_drift.txt` measures the hull's pitch at rest with
@@ -354,7 +376,11 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
   settle, undo restores them, stock and AdvDupe2 pastes keep them). `run_pace.txt` times real constraint creation and
   checks paced builds (one click for a small tank, a 24-wheel tank over a few ticks, builds sharing a tick, a rebuild
   mid-build, and the paced tank settling level). `run_lean.txt` tilts gravity sideways by 0.3 g and compares each
-  tank's steady lean with the motion model, for heavy and light wheels.
+  tank's steady lean with the motion model, for heavy and light wheels. `run_heavy.txt` builds a tank with a physical
+  turret (turned four ways, tilt against the model) and one with wheels axled to welded side plates (axles freed,
+  wheels move). `run_stiff.txt` measures delivered spring stiffness (the 50000 per Elastic cap, springs side by side)
+  and the stability guard on light hulls. `run_springcost.txt` times the physics step and counts edicts with 1 to 24
+  springs a wheel.
 - `python tools/make_art.py` redraws every image and animation in `docs/images` (needs Pillow, Trebuchet MS and
   LuaJIT; the animations run the tool's own `motion.lua`).
 - [`DESIGN.md`](DESIGN.md) lists the visual rules.

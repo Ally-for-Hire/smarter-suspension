@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Heavy tanks get the springs they ask for.** A GMod Elastic gives at most 50000 of stiffness, whatever constant it
+  is given (measured: 60000 and 150000 both act as 50000). Most real tanks need more, so they leaned and sagged more
+  than the HUD said. Each wheel now gets several springs side by side, each under the cap (up to
+  `smarter_suspension_max_springs`, default 10), and past that the plan uses the stiffness it can really deliver and
+  says so. Measured: 150000 asked, 149854 delivered.
+- **No rattling on light hulls.** Very stiff, well damped springs on a light baseplate can be more than one physics
+  step can follow. The plan checks the hull's real mass and inertia and eases the damping first, the stiffness only if
+  it must, and says so.
+- **Old physical builds.** A physical turret (props behind a vertical axis or ball socket) now counts at the middle of
+  its swing: the hull is built level for the turret's average position and tilts the same small amount whichever way
+  it turns, and Firmness allows for the turret swung out. Wheels axled to a side plate or old arm welded to the hull
+  are freed so they ride the new springs (before, the old axle held them rigid); the HUD says how many.
 - **Lean matches the game better.** The lean model now counts the wheels' weight: they lean with the hull, so heavy
   wheels add to the lean. Before, a vehicle with heavy wheels leaned noticeably more than the HUD and preview said,
   and the simple menu picked springs that were too soft for it. Such vehicles now get firmer springs for the same

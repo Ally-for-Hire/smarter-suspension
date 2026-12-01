@@ -910,7 +910,7 @@ local function axisRange(mn, mx, ax)
 end
 
 local function vehicleFromView(v)
-	local veh = { mass = v.mass or 1000, wheelMass = v.wheelMass or 0, stations = {} }
+	local veh = { mass = v.mass or 1000, wheelMass = v.wheelMass or 0, swing = v.swing or 0, stations = {} }
 	local hsum, rsum = 0, 0
 	local x0, x1, y0, y1, zs = 1e9, -1e9, 1e9, -1e9, 0
 	for i, s in ipairs(v.stations) do

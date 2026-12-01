@@ -26,6 +26,7 @@ function V:Cross(b) return Vector(self.y * b.z - self.z * b.y, self.z * b.x - se
 function V:Length() return math.sqrt(self:Dot(self)) end
 function V:GetNormalized() local l = self:Length() return l > 0 and self / l or Vector() end
 Angle = function() return {} end
+isvector = function(v) return getmetatable(v) == V end
 
 -- anything else GMod provides at load time is a harmless no-op
 local noop = setmetatable({}, { __call = function(self) return self end, __index = function(self) return self end })
@@ -41,7 +42,12 @@ SmarterSuspension = nil
 local function phys(mass, centre)
 	return {
 		GetMass = function() return mass end, GetMassCenter = function() return Vector(0, 0, 0) end,
-		LocalToWorld = function(_, v) return v + centre end, GetInertia = function() return Vector(1, 1, 1) end,
+		LocalToWorld = function(_, v) return v + centre end,
+		-- a 180 x 90 x 6 unit plate (4.57 x 2.29 x 0.15 m), in kg m^2 like PhysObj:GetInertia
+		GetInertia = function()
+			local a, b, c = 4.57, 2.29, 0.15
+			return Vector(mass * (b * b + c * c) / 12, mass * (a * a + c * c) / 12, mass * (a * a + b * b) / 12)
+		end,
 		IsMotionEnabled = function() return true end, EnableMotion = function() end,
 	}
 end
@@ -131,6 +137,86 @@ local simpleIgnores = SS.Plan(base, wheels, cfg({ advanced = 0, manual = "freque
 ok(math.abs(simpleIgnores.frequency - plan.frequency) < 1e-9 and simpleIgnores.armLength == 1000,
 	"the simple menu ignores dropdowns left open in the advanced menu")
 
+-- Physical parts (old builds weld or pivot heavy props instead of parenting them). A stand-in constraint joins a and b.
+local function join(kind, a, b, extra)
+	local c = { Type = kind, Ent1 = a, Ent2 = b, Remove = function(self) self.removed = true end }
+	for k, v in pairs(extra or {}) do c[k] = v end
+	a.Constraints[#a.Constraints + 1], b.Constraints[#b.Constraints + 1] = c, c
+	return c
+end
+local function testbed()
+	local ws = {}
+	for _, p in ipairs({ { -71, -53 }, { 4, -53 }, { 79, -53 }, { -71, 53 }, { 4, 53 }, { 79, 53 } }) do
+		ws[#ws + 1] = ent(100, Vector(p[1], p[2], -11), 21)
+	end
+	return ws
+end
+-- an 800 kg hull with a 200 kg turret ring on a vertical Axis at the middle and a 60 kg gun welded to the ring
+local function turretRig(gunX, opts)
+	opts = opts or {}
+	local hull, ring, gun = ent(800, Vector(0, 0, 0), 20), ent(200, Vector(0, 0, 20), 20), ent(60, Vector(gunX, 0, 25), 5)
+	if opts.hinge then -- an elevation hinge instead: the axis lies along y
+		join("Axis", ring, hull, { LPos1 = Vector(0, -10, 20), LPos2 = Vector(0, 10, 20) })
+	else
+		join("Axis", ring, hull, { LPos1 = Vector(0, 0, 10), LPos2 = Vector(0, 0, 30) })
+	end
+	join("Weld", gun, ring)
+	if opts.welded then join("Weld", gun, hull) end
+	return hull, testbed()
+end
+local tH, tW = turretRig(60)
+local tur = SS.Plan(tH, tW, { advanced = 0, firmness = 50 })
+ok(tur and math.abs(tur.mass - 1060) < 1e-6 and tur.turrets == 1 and math.abs(tur.swing - 3600) < 1e-6,
+	("turret: 1060 kg sprung, one swinging group of 60 kg x 60 = 3600: %s kg, %s groups, swing %s"):format(
+		tur and tur.mass, tur and tur.turrets, tur and tur.swing))
+ok(tur and math.abs(tur.comL.x) < 1e-6, ("turret: built level for the turret's average position (com x %.2f, not 3.40)"):format(tur and tur.comL.x or 0/0))
+local cH, cW = turretRig(0)
+local centred = SS.Plan(cH, cW, { advanced = 0, firmness = 50 })
+ok(centred.swing == 0 and tur.frequency > centred.frequency + 0.05,
+	("turret: an offset gun gets firmer springs than a centred one (%.2f vs %.2f Hz)"):format(tur.frequency, centred.frequency))
+local wH, wW = turretRig(60, { welded = true })
+local welded = SS.Plan(wH, wW, { advanced = 0, firmness = 50 })
+ok(welded.swing == 0 and welded.turrets == 0 and math.abs(welded.comL.x - 60 * 60 / 1060) < 1e-6,
+	"turret also welded to the hull: fixed, counted where it is")
+local hH, hW = turretRig(60, { hinge = true })
+local hinge = SS.Plan(hH, hW, { advanced = 0, firmness = 50 })
+ok(hinge.swing == 0 and math.abs(hinge.comL.x - 60 * 60 / 1060) < 1e-6, "a horizontal hinge (gun elevation) is not a turret")
+
+-- wheels axled to a side plate welded to the hull (common on old builds): the build takes those mounts off too
+local sHull, sWheels = ent(900, Vector(0, 0, 0), 20), testbed()
+local plate = ent(100, Vector(0, -60, 0), 10)
+join("Weld", plate, sHull)
+local axle = join("Axis", sWheels[1], plate, { LPos1 = Vector(-71, -53, -11), LPos2 = Vector(-71, -70, -11) })
+local track = join("Rope", sWheels[1], plate)
+local sp = SS.Plan(sHull, sWheels, { advanced = 0, firmness = 50 })
+local said = false
+for _, w in ipairs(sp.warnings) do said = said or w:find("replaces 1 wheel mount") ~= nil end
+ok(sp.hullMounts == 1 and said and sp.hull[plate], "side plate: the plan finds the wheel's axle on it and says so")
+ok(SS.RemoveLinks(sWheels[1], sHull, true, nil, sp.hull) == 0 and not axle.removed, "car wheels keep their own axles")
+ok(SS.RemoveLinks(sWheels[1], sHull, false, nil, sp.hull) == 1 and axle.removed and not track.removed,
+	"side plate: the axle comes off, a rope stays")
+local carPlan = SS.Plan(sHull, testbed(), { advanced = 0, firmness = 50, axles = 0 })
+ok(carPlan.hullMounts == nil, "car wheels: no mount warning")
+
+-- GMod's phys_spring gives at most 50000 of stiffness: stiffer wheels get several springs side by side, up to the
+-- server's smarter_suspension_max_springs (default 10); past that the plan uses what is delivered and says so
+ok(SS.SpringMax == 50000 and SS.SpringCount(40000) == 1 and SS.SpringCount(50000) == 1 and SS.SpringCount(50001) == 2
+	and SS.SpringCount(1e9) == 10, "spring count: one per 50000, at most 10")
+local heavyHull, heavyWheels = ent(40000, Vector(0, 0, 0), 20), testbed()
+local hv = SS.Plan(heavyHull, heavyWheels, { advanced = 1, manual = "frequency", frequency = 3 })
+local hvSaid = false
+for _, w in ipairs(hv.warnings) do hvSaid = hvSaid or w:find("Springs at GMod's limit") ~= nil end
+local hvOk = hvSaid and hv.springLimited
+for _, st in ipairs(hv.stations) do
+	hvOk = hvOk and st.constant <= 500000 + 1e-6 and st.springs == 10
+		and math.abs(st.preload - st.load / st.constant) < 1e-6 -- the preload holds the ride height on the real springs
+end
+ok(hvOk, ("40 t on 6 wheels at 3 Hz: capped at 10 springs (500000) a wheel, preload on the delivered stiffness (k %.0f)"):format(
+	hv.stations[1].constant))
+local lightOk = true
+for _, st in ipairs(plan.stations) do lightOk = lightOk and st.springs == SS.SpringCount(st.constant) and st.springs < 10 end
+ok(lightOk and not plan.springLimited, "testbed 5: a few springs a wheel (more on the firmer rear), no limit warning")
+
 -- the tall, narrow build on big wheels runs into the ceiling and says so
 local tall = ent(900, Vector(0, 0, 0), 20)
 local tw = {}
@@ -210,6 +296,15 @@ for _, e in ipairs({ base, unpack(wheels) }) do
 	local po = e:GetPhysicsObject()
 	po.Wake = function() end
 end
+-- constraints a build makes: per wheel a bearing, two arm ropes, its springs (stiff wheels get several, each under
+-- the phys_spring cap) and any limit ropes; plus the wheel links
+local function expected(p, links)
+	local n = links or 0
+	for _, st in ipairs(p.stations) do
+		n = n + 3 + (st.springs or 1) + (st.upLimit and 1 or 0) + (st.droopLimit and 1 or 0)
+	end
+	return n
+end
 local function count(pred)
 	local n, seen = 0, {}
 	for _, e in ipairs({ base, unpack(wheels) }) do
@@ -224,7 +319,10 @@ local function isLink(c) return c.Type == "AdvBallsocket" and c.Ent1 ~= base and
 local function isBearing(c) return c.Type == "AdvBallsocket" and (c.Ent1 == base or c.Ent2 == base) and c.xmin == -180 end
 
 local bp, made = SS.Build(nil, base, wheels, { axles = 2 })
-ok(bp and #made == 6 * 4 + 4, ("linked build: 6 x 4 + 4 links = %d"):format(made and #made or -1))
+local want6 = expected(bp, 4)
+ok(bp and #made == want6 and bp.stations[1].springs == 2,
+	("linked build: 6 wheels with 2 springs each (k %.0f over the cap) + 4 links = %d of %d"):format(bp.stations[1].constant,
+		made and #made or -1, want6))
 ok(count(isLink) == 4 and count(isBearing) == 6, "linked build: 4 wheel links and 6 bearings")
 local hubbed = true
 for _, c in pairs(wheels[1].Constraints) do if isLink(c) then hubbed = hubbed and (c.Ent2 == wheels[2]) end end
@@ -232,9 +330,9 @@ ok(hubbed, "front left links to the middle left wheel")
 -- a rebuild removes now and builds on the next tick (new constraints made beside not-yet-deleted ones seize natively)
 local built
 bp, made = SS.Build(nil, base, wheels, { axles = 2 }, function(p, c) built = c end)
-ok(bp.removed == 28 and bp.deferred and #made == 0 and count(isLink) == 0 and not built, "rebuild: old taken off, nothing new yet")
+ok(bp.removed == want6 and bp.deferred and #made == 0 and count(isLink) == 0 and not built, "rebuild: old taken off, nothing new yet")
 tick()
-ok(built and #built == 28 and bp.created == 28 and count(isLink) == 4, "rebuild: next tick builds it, links never doubled")
+ok(built and #built == want6 and bp.created == want6 and count(isLink) == 4, "rebuild: next tick builds it, links never doubled")
 
 -- car wheels: the builder's own steering socket (yaw free) survives, the bearing goes, a no-collide takes its place
 local steer = constraint.AdvBallsocket(wheels[1], base, 0, 0, 0, 0, 0, 0, -0.001, -35, -0.001, 0.001, 35, 0.001, 0, 0, 0, 1, 0)
@@ -347,7 +445,7 @@ local function rig(n)
 	for i = 1, n do
 		local side = i <= n / 2 and -1 or 1
 		local k = (i - 1) % (n / 2)
-		ws[i] = ent(100, Vector(330 - k * 60, side * 70, -11), 21)
+		ws[i] = ent(100, Vector((n / 2 - 1) * 30 - k * 60, side * 70, -11), 21) -- centred on the hull's weight
 	end
 	for _, e in ipairs({ b, unpack(ws) }) do
 		e.GetAngles = function() return {} end
@@ -389,7 +487,7 @@ local first = tickN
 ok(bp24 and bp24.deferred and #made24 == 0 and calls == 0 and live(big) > 0,
 	("24 wheels: starts in the click, carries on later (%d made now)"):format(live(big)))
 settle()
-local want = 24 * 4 + 22
+local want = expected(bp24, 22)
 ok(calls == 1 and doneC and #doneC == want and live(big) == want and doneP.created == want,
 	("24 wheels: finishes with every constraint, reports once (%d of %d, %d calls)"):format(doneC and #doneC or -1, want, calls))
 local worst, slices = 0, 0
@@ -403,7 +501,8 @@ ok(slices > 1 and worst <= SS.PaceBudget and bp24.ticks == slices,
 settle()
 local sixBase, six = rig(6)
 local sp, sm = SS.Build(nil, sixBase, six, { axles = 1 })
-ok(not sp.deferred and #sm == 24, ("6 wheels: built inside the click (%d constraints)"):format(#sm))
+ok(not sp.deferred and #sm == expected(sp) and sp.stations[1].springs > 1,
+	("6 wheels: built inside the click, %d springs a wheel (%d constraints)"):format(sp.stations[1].springs, #sm))
 -- builds in the same tick share that tick's budget: two 12-wheel tanks do not both fit
 settle()
 local twA, twAw = rig(12)
@@ -412,7 +511,7 @@ local pa = SS.Build(nil, twA, twAw, { axles = 1 })
 local pb = SS.Build(nil, twB, twBw, { axles = 1 })
 ok(pb.deferred and live(twBw) < 48, ("a second build in the same tick waits (first deferred: %s)"):format(tostring(pa.deferred)))
 settle()
-ok(live(twAw) == 48 and live(twBw) == 48, "and both finish")
+ok(live(twAw) == expected(pa) and live(twBw) == expected(pb), "and both finish")
 
 -- rebuilding while a build is still running takes the half-built one off first: no doubles
 settle()
@@ -437,5 +536,6 @@ ok(why and why:find("removed while building", 1, true) and live(fws) == 0,
 	("prop deleted mid-build: stopped and cleaned up (%s, %d left)"):format(tostring(why), live(fws)))
 for k, fn in pairs(real) do constraint[k] = fn end
 
+print(("turret rig: offset gun %.2f Hz, centred %.2f Hz"):format(tur.frequency, centred.frequency))
 print(("%d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

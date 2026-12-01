@@ -99,51 +99,138 @@ function SS.Frame(base, centersL, flip, swap)
 	return forward, up, forward:Cross(up)
 end
 
--- Everything physically constrained to the baseplate, stopping at the wheels (unsprung) and
--- skipping parented props (they add no physics mass). No-collides are not physical links.
-function SS.CollectSprung(base, wheelSet)
-	local seen, queue = { [base] = true }, { base }
+-- A joint that lets what is behind it turn about the hull's up axis (a physical turret): an Axis whose axis is within
+-- 45 degrees of upW, a Ballsocket, or an AdvBallsocket free over 20 degrees or more about world z (its limits are on
+-- the world axes it was made in, and turrets are made upright). Returns the pivot in world space, or nil.
+local function yawPivot(con, upW)
+	local t = con.Type
+	if t ~= "Axis" and t ~= "Ballsocket" and t ~= "AdvBallsocket" then return nil end
+	local e1, e2 = con.Ent1, con.Ent2
+	local l2 = con.LPos2 or con.LPos
+	local p1 = IsValid(e1) and not e1:IsWorld() and isvector(con.LPos1) and e1:LocalToWorld(con.LPos1) or nil
+	local p2 = IsValid(e2) and not e2:IsWorld() and isvector(l2) and e2:LocalToWorld(l2) or nil
+	if t == "Axis" then
+		if not (p1 and p2) then return nil end
+		local d = p2 - p1
+		if d:Length() < 0.5 or math.abs(d:GetNormalized():Dot(upW)) < 0.7 then return nil end
+		return p1
+	elseif t == "AdvBallsocket" and (tonumber(con.zmax) or 0) - (tonumber(con.zmin) or 0) < 20 then
+		return nil
+	end
+	return p1 or p2
+end
+SS.YawPivot = yawPivot
+
+-- Mass and moments of inertia (about the world axes rollW and pitchW through comW) of the bodies held rigidly to the
+-- base: what the springs shake when the hull rattles on them. Each body's own inertia (principal, in its local axes)
+-- plus its mass times its distance from the axis.
+function SS.HullInertia(rigid, comW, rollW, pitchW)
+	local M, Ir, Ip = 0, 0, 0
+	for _, b in ipairs(rigid) do
+		local po, m, d = b[1], b[2], b[3] - comW
+		-- GetInertia is in kg m^2 (measured: ss_stiffprobe.lua); positions are in units (inches)
+		local I = (po.GetInertia and po:GetInertia() or Vector(0, 0, 0)) * (1 / 0.0254) ^ 2
+		local function about(a)
+			local own
+			if po.GetAngles then
+				local ang = po:GetAngles()
+				local ex, ey, ez = ang:Forward(), -ang:Right(), ang:Up()
+				own = I.x * a:Dot(ex) ^ 2 + I.y * a:Dot(ey) ^ 2 + I.z * a:Dot(ez) ^ 2
+			else
+				own = (I.x + I.y + I.z) / 3
+			end
+			return own + m * (d:Dot(d) - d:Dot(a) ^ 2)
+		end
+		M, Ir, Ip = M + m, Ir + about(rollW), Ip + about(pitchW)
+	end
+	return M, Ir, Ip
+end
+
+-- Everything physically constrained to the baseplate, stopping at the wheels (unsprung) and skipping parented props
+-- (they add no physics mass). No-collides are not physical links. With upW (the hull's up, world space), parts behind a
+-- yaw joint (a physical turret and its gun) count at the centre of their swing circle, on the joint's vertical axis:
+-- the hull is built level for the turret's average position and tilts the same small amount whichever way it turns.
+-- Returns mass, centre of mass (world), parts, parented and { swing = worst-case turret moment (kg x units, every
+-- group swung the same way), groups = yaw groups that swing, hull = set of the physical bodies other than the base }.
+function SS.CollectSprung(base, wheelSet, upW)
+	local FIXED = {}
+	local assigned, childSeen = { [base] = FIXED }, { [base] = true }
+	local fixedQ, groupQ, groups = { base }, {}, {}
 	local mass, moment, parts, parented = 0, Vector(0, 0, 0), 0, 0
+	local hull, rigid = {}, {}
 	local function countChildren(ent)
 		for _, child in ipairs(ent:GetChildren()) do
-			if not seen[child] then
-				seen[child] = true
+			if not childSeen[child] then
+				childSeen[child] = true
 				parented = parented + 1
 				countChildren(child)
 			end
 		end
 	end
-	while #queue > 0 do
-		local ent = table.remove(queue)
-		countChildren(ent)
-		if IsValid(ent:GetParent()) then
-			parented = parented + 1
+	while #fixedQ > 0 or #groupQ > 0 do
+		-- everything held rigidly to the base first, so a part also welded to the hull is never taken for a turret part
+		local ent, grp
+		if #fixedQ > 0 then
+			ent, grp = table.remove(fixedQ), FIXED
 		else
-			for i = 0, ent:GetPhysicsObjectCount() - 1 do
-				local phys = ent:GetPhysicsObjectNum(i)
-				if IsValid(phys) then
-					local m = phys:GetMass()
-					mass = mass + m
-					moment = moment + phys:LocalToWorld(phys:GetMassCenter()) * m
-				end
-			end
-			parts = parts + 1
+			local item = table.remove(groupQ)
+			if assigned[item[1]] == nil then assigned[item[1]] = item[2] end
+			if assigned[item[1]] == item[2] then ent, grp = item[1], item[2] end
 		end
-		-- Read the constraint entities directly (constraint.GetTable deep-copies every table,
-		-- which adds up when the preview re-plans a large contraption).
-		for _, con in pairs(ent.Constraints or {}) do
-			if IsValid(con) and con.Type ~= "NoCollide" then
-				for i = 1, 4 do
-					local other = con["Ent" .. i]
-					if IsValid(other) and not other:IsWorld() and not seen[other] and not wheelSet[other] then
-						seen[other] = true
-						queue[#queue + 1] = other
+		if ent then
+			countChildren(ent)
+			if IsValid(ent:GetParent()) then
+				if not childSeen[ent] then childSeen[ent], parented = true, parented + 1 end
+			else
+				if ent ~= base then hull[ent] = true end
+				for i = 0, ent:GetPhysicsObjectCount() - 1 do
+					local phys = ent:GetPhysicsObjectNum(i)
+					if IsValid(phys) then
+						local m = phys:GetMass()
+						local c = phys:LocalToWorld(phys:GetMassCenter())
+						if grp == FIXED then rigid[#rigid + 1] = { phys, m, c } end
+						if grp ~= FIXED then
+							local onAxis = grp.pivot + upW * (c - grp.pivot):Dot(upW)
+							grp.moment = grp.moment + (c - onAxis) * m
+							c = onAxis
+						end
+						mass = mass + m
+						moment = moment + c * m
+					end
+				end
+				parts = parts + 1
+			end
+			-- Read the constraint entities directly (constraint.GetTable deep-copies every table,
+			-- which adds up when the preview re-plans a large contraption).
+			for _, con in pairs(ent.Constraints or {}) do
+				if IsValid(con) and con.Type ~= "NoCollide" then
+					local pivot = upW and grp == FIXED and yawPivot(con, upW)
+					for i = 1, 4 do
+						local other = con["Ent" .. i]
+						if IsValid(other) and not other:IsWorld() and not wheelSet[other] and assigned[other] == nil then
+							if pivot then
+								local g = { pivot = pivot, moment = Vector(0, 0, 0) }
+								groups[#groups + 1] = g
+								groupQ[#groupQ + 1] = { other, g }
+							elseif grp == FIXED then
+								assigned[other] = FIXED
+								fixedQ[#fixedQ + 1] = other
+							else
+								assigned[other] = grp
+								groupQ[#groupQ + 1] = { other, grp }
+							end
+						end
 					end
 				end
 			end
 		end
 	end
-	return mass, moment / math_max(mass, 1e-6), parts, parented
+	local swing, used = 0, 0
+	for _, g in ipairs(groups) do
+		local s = g.moment:Length()
+		if s > 0.5 then swing, used = swing + s, used + 1 end
+	end
+	return mass, moment / math_max(mass, 1e-6), parts, parented, { swing = swing, groups = used, hull = hull, rigid = rigid }
 end
 
 local function num(cfg, key)
@@ -250,6 +337,23 @@ function SS.Links(xs, ys)
 	return links, hubs
 end
 
+-- Constraints that mount a wheel on the hull (an axle, a weld, an old spring or arm pivot). Ropes, winches and pulleys
+-- are left alone: they cannot hold a wheel in place, and they may be a track or a tow line.
+SS.MountTypes = { Axis = true, Ballsocket = true, AdvBallsocket = true, Weld = true, Slider = true, Elastic = true,
+	Hydraulic = true, Muscle = true, Motor = true }
+-- How many mounts the wheel has on hull parts other than the base (a side plate welded to the hull, an old physical
+-- arm). A build replaces them along with the base links: left on, they would hold the wheel rigidly to the hull.
+local function hullMounts(wheel, base, hull)
+	local n = 0
+	for _, con in pairs(wheel.Constraints or {}) do
+		if IsValid(con) and SS.MountTypes[con.Type] then
+			local other = con.Ent1 == wheel and con.Ent2 or con.Ent1
+			if other ~= base and hull[other] then n = n + 1 end
+		end
+	end
+	return n
+end
+
 function SS.Plan(base, wheels, cfg)
 	local auto
 	cfg, auto = SS.Effective(cfg or {})
@@ -271,8 +375,9 @@ function SS.Plan(base, wheels, cfg)
 		centersL[i] = base:WorldToLocal(w:GetPhysicsObject():LocalToWorld(wheelCenterLocal(w)))
 	end
 	local fwd, up, right = SS.Frame(base, centersL, num(cfg, "flip_front") ~= 0, num(cfg, "swap_axes") ~= 0)
-	local mass, comW, parts, parented = SS.CollectSprung(base, wheelSet)
+	local mass, comW, parts, parented, body = SS.CollectSprung(base, wheelSet, worldDir(base, up):GetNormalized())
 	local comL = base:WorldToLocal(comW)
+	local swing = body.swing
 	local gravity = math_max(1, -physenv.GetGravity().z)
 	-- Wheel masses the build will use: as they are, or (wheel_ratio > 0) the same on every wheel, the hull's weight per
 	-- wheel divided by the ratio. The plan, damping cap and HUD all use these, so the preview matches what is built.
@@ -305,7 +410,7 @@ function SS.Plan(base, wheels, cfg)
 		-- every 0.4 s while held
 		local tick = (engine and engine.TickInterval and engine.TickInterval()) or (1 / 66)
 		local fixF, fixB = not solveF and frequency or nil, not solveB and num(cfg, "bias") or nil
-		local zs, wms, key = {}, {}, { ("%.0f|%g|%.3f|%g|%g|%s|%s"):format(mass, num(cfg, "firmness"), tick,
+		local zs, wms, key = {}, {}, { ("%.0f|%.0f|%g|%.3f|%g|%g|%s|%s"):format(mass, swing, num(cfg, "firmness"), tick,
 			num(cfg, "damping_ratio"), num(cfg, "mode"), tostring(fixF), tostring(fixB)) }
 		for i, w in ipairs(list) do
 			zs[i], wms[i] = (centersL[i] - comL):Dot(up), wheelMasses[i]
@@ -317,8 +422,8 @@ function SS.Plan(base, wheels, cfg)
 			local function build(f, b)
 				local p = SSMath.plan({ xs = xs, ys = ys, sprungMass = mass, gravity = gravity, frequency = f,
 					dampingRatio = num(cfg, "damping_ratio"), mode = num(cfg, "mode"), bias = b, travelAngle = 0, rideOffset = 0,
-					overrideConstant = 0, overrideDamping = 0, overridePreload = -1 })
-				local veh = { mass = mass, h = 0, stations = {} }
+					overrideConstant = 0, overrideDamping = 0, overridePreload = -1, kMax = SS.SpringMax * SS.MaxSprings() })
+				local veh = { mass = mass, h = 0, swing = swing, stations = {} }
 				for i, s in ipairs(p.stations) do
 					veh.stations[i] = { x = xs[i], y = ys[i], z = zs[i], r = radii[i], k = s.constant, m = s.mass, wm = wms[i],
 						c = math_min(s.damping, 0.62 * wms[i] / math_max(tick, 1e-4)) }
@@ -340,8 +445,13 @@ function SS.Plan(base, wheels, cfg)
 		mode = num(cfg, "mode"), bias = num(cfg, "bias"), travelAngle = angle,
 		rideOffset = num(cfg, "ride_offset"),
 		overrideConstant = num(cfg, "override_constant"), overrideDamping = num(cfg, "override_damping"),
-		overridePreload = num(cfg, "override_preload"),
+		overridePreload = num(cfg, "override_preload"), kMax = SS.SpringMax * SS.MaxSprings(),
 	})
+
+	-- the rigid hull's own mass and inertia, for the physics-step stability check after the stations are made
+	local rigidM, Iroll, Ipitch = SS.HullInertia(body.rigid, comW, worldDir(base, fwd):GetNormalized(),
+		worldDir(base, right):GetNormalized())
+	local tickDt = (engine and engine.TickInterval and engine.TickInterval()) or (1 / 66)
 
 	local cosA, sinA = math_cos(math_rad(angle)), math_sin(math_rad(angle))
 	-- Travel axis tilts backwards as the wheel rises; e1 is the arm direction in the plane
@@ -352,7 +462,8 @@ function SS.Plan(base, wheels, cfg)
 
 	local plan = {
 		base = base, wheels = list, forward = fwd, up = up, right = right, angle = angle,
-		comL = comL, baseComL = baseComL, mass = mass, parts = parts, parented = parented,
+		comL = comL, baseComL = baseComL, mass = mass, parts = parts, parented = parented, swing = swing,
+		turrets = body.groups, hull = body.hull, inertia = { rigidM, Iroll, Ipitch },
 		gravity = gravity, unsupported = result.unsupported, warnings = {}, stations = {}, simple = auto ~= nil, auto = auto,
 		frequency = frequency, bias = num(cfg, "bias"),
 		travelL = travelL, armL = armL, wheelRatio = wheelRatio,
@@ -424,7 +535,7 @@ function SS.Plan(base, wheels, cfg)
 		plan.stations[i] = {
 			wheel = w, centerL = centersL[i], radius = radii[i], wheelMass = wm,
 			ratio = s.mass / math_max(wm, 1e-6),
-			load = s.load, massShare = s.mass, constant = s.constant, damping = s.damping,
+			load = s.load, massShare = s.mass, constant = s.constant, damping = s.damping, springs = SS.SpringCount(s.constant),
 			preload = s.preload, frequency = s.frequency, zeta = s.zeta,
 			upLimit = limit, droopLimit = droop > 0 and droop or nil,
 		}
@@ -436,8 +547,45 @@ function SS.Plan(base, wheels, cfg)
 		end
 	end
 	plan.wheelMass = wheelMassSum
+	-- Physics-step stability (SSMath.stepCheck): a light hull on stiff, well damped springs can rattle itself apart.
+	-- Automatic values are brought back under the limit (damping first); values the player set are kept and warned about.
+	local function stepState()
+		local st = {}
+		for i, p in ipairs(plan.stations) do st[i] = { p.constant, p.damping } end
+		return st
+	end
+	local q, qMode = SSMath.stepCheck(stepState(), xs, ys, wheelMasses, rigidM, Iroll, Ipitch, tickDt)
+	plan.stepQ, plan.stepMode = q, qMode
+	if q > SSMath.STEP_Q then
+		local ownK, ownC = num(cfg, "override_constant") > 0, num(cfg, "override_damping") > 0
+		if ownK or ownC then
+			plan.warnings[#plan.warnings + 1] = ("Too stiff for one physics step on this hull (%s): it may rattle. Lower Spring constant or Damping."):format(qMode)
+		else
+			local sk, sd = SSMath.stabilize(stepState(), xs, ys, wheelMasses, rigidM, Iroll, Ipitch, tickDt)
+			local cosT = math_max(cosA, 0.2)
+			local ride = num(cfg, "ride_offset") / cosT
+			for _, p in ipairs(plan.stations) do
+				p.constant, p.damping = p.constant * sk, p.damping * sd
+				p.springs = SS.SpringCount(p.constant)
+				if num(cfg, "override_preload") < 0 then p.preload = (p.preload - ride) / sk + ride end
+				p.frequency = math.sqrt(p.constant / math_max(p.massShare, 1e-6)) / (2 * math.pi)
+				p.zeta = p.damping / (2 * math.sqrt(p.constant * math_max(p.massShare, 1e-6)))
+				if auto and auto.spring_length then plan.springLength = math_max(plan.springLength, math.ceil(p.preload / 0.7)) end
+			end
+			if sk < 1 then plan.frequency = plan.frequency * math.sqrt(sk) end
+			plan.stepScale = { sk, sd }
+			plan.stepQ = SSMath.stepCheck(stepState(), xs, ys, wheelMasses, rigidM, Iroll, Ipitch, tickDt)
+			plan.warnings[#plan.warnings + 1] = sk < 1
+				and ("Softened to %.1f Hz to stay stable: the hull is light for these springs (%s). More weight on the baseplate allows firmer."):format(plan.frequency, qMode)
+				or ("Damping eased to stay stable: the hull is light for these springs (%s). More weight on the baseplate allows more."):format(qMode)
+		end
+	end
 	if firmLimited then
 		plan.warnings[#plan.warnings + 1] = ("Firmness is at its limit for this build (%g Hz): the weight is high for how far apart the wheels are. Wider-set wheels or a lower hull make it flatter."):format(SSMotion.SIMPLE.fmax)
+	end
+	if result.limited then
+		plan.springLimited = true
+		plan.warnings[#plan.warnings + 1] = ("Springs at GMod's limit (%d of 50000 a wheel): this build is softer than asked. More wheels or less weight make it firmer."):format(SS.MaxSprings())
 	end
 	if capped > 0 then
 		plan.warnings[#plan.warnings + 1] = ("%d damper(s) limited to stay stable on light wheels. Use heavier wheels or a lower damping ratio."):format(capped)
@@ -456,6 +604,16 @@ function SS.Plan(base, wheels, cfg)
 
 	-- Whole-vehicle tip-over from the real geometry (any wheel size or placement): how hard a sideways or fore-aft push
 	-- must be to roll it over its outer wheels. Wheels grip at about 1 g, so below that a hard turn or a jolt can flip it.
+	if plan.axles > 0 then
+		local mounts = 0
+		for _, w in ipairs(list) do mounts = mounts + hullMounts(w, base, plan.hull) end
+		if mounts > 0 then
+			plan.hullMounts = mounts
+			plan.warnings[#plan.warnings + 1] = ("Build replaces %d wheel mount%s on other hull parts (old axles or arms)."):format(
+				mounts, mounts == 1 and "" or "s")
+		end
+	end
+
 	local veh = { mass = mass, wheelMass = wheelMassSum, stations = {}, h = 0 }
 	for i, st in ipairs(plan.stations) do
 		local z = (centersL[i] - comL):Dot(up)
@@ -501,10 +659,11 @@ local function withPoses(ent1, pos1, ang1, ent2, pos2, ang2, fn)
 	if m1 then p1:Wake() end
 	if m2 then p2:Wake() end
 	if not ok then error(con, 2) end
-	if IsValid(con) then
-		-- AdvDupe2 restores this creation frame when pasting, so preload and bearing axes
-		-- survive copies, including rotated pastes.
-		con.BuildDupeInfo = { Ent1Pos = pos1, Ent1Ang = ang1, Ent2Ang = ang2, EntityPos = pos1 - pos2 }
+	-- AdvDupe2 restores this creation frame when pasting, so preload and bearing axes
+	-- survive copies, including rotated pastes. fn may return one constraint or a list.
+	local list = (type(con) == "table" and not IsValid(con)) and con or { con }
+	for _, c in ipairs(list) do
+		if IsValid(c) then c.BuildDupeInfo = { Ent1Pos = pos1, Ent1Ang = ang1, Ent2Ang = ang2, EntityPos = pos1 - pos2 } end
 	end
 	return con
 end
@@ -523,14 +682,17 @@ end
 
 -- Removes the constraints directly between wheel and base except no-collides. With ownOnly (car wheels) it removes
 -- only what this tool builds (ropes, the spring, its bearing) and keeps the builder's own steering or axle constraints.
-function SS.RemoveLinks(wheel, base, ownOnly, gone)
+-- With hull (the plan's set of other hull bodies, never with ownOnly) it also removes the wheel's mounts on those
+-- (SS.MountTypes: axles on a welded side plate, old arms), which would otherwise hold the wheel rigidly to the hull.
+function SS.RemoveLinks(wheel, base, ownOnly, gone, hull)
 	local removed = 0
 	local list = {}
 	for _, con in pairs(wheel.Constraints or {}) do list[#list + 1] = con end
 	for _, con in ipairs(list) do
+		local other = IsValid(con) and (con.Ent1 == wheel and con.Ent2 or con.Ent1)
 		if IsValid(con) and con.Type ~= "NoCollide"
 			and (not ownOnly or con.Type == "Rope" or con.Type == "Elastic" or isBearing(con))
-			and ((con.Ent1 == wheel and con.Ent2 == base) or (con.Ent1 == base and con.Ent2 == wheel)) then
+			and (other == base or (hull and not ownOnly and hull[other] and SS.MountTypes[con.Type])) then
 			if gone then gone[#gone + 1] = con end
 			con:Remove()
 			removed = removed + 1
@@ -587,6 +749,25 @@ local function rope(base, wheel, centerLocal, anchorW, addLength, rigid)
 	return constraint.Rope(base, wheel, 0, 0, lpos, centerLocal, length, addLength, 0, 0, "cable/cable", rigid)
 end
 
+-- A phys_spring (every Elastic) delivers at most SPRING_MAX of stiffness, whatever constant it is given: measured
+-- natively (selftest ss_stiffprobe.lua), 40000 is delivered in full and 60000 or 150000 give 50000, for wheels of 50 to
+-- 400 kg and hulls of 1100 to 4400 kg. A stiffer wheel gets several springs side by side, each under the cap; they add
+-- up, and they are plain Elastics, so a dupe works the same on a server without this tool.
+-- Each spring is an entity (one edict) but cheap to simulate: measured natively (selftest ss_springcost.lua) about
+-- 0.23 us per spring per physics step, awake. smarter_suspension_max_springs caps the springs per wheel (default 10:
+-- 500000 per wheel, about 17 t on 12 wheels at 3 Hz or 38 t at 2 Hz; a 12-wheel tank adds at most 108 edicts).
+local SPRING_MAX = 50000
+SS.SpringMax = SPRING_MAX
+local maxSprings = CreateConVar and CreateConVar("smarter_suspension_max_springs", "10", { FCVAR_ARCHIVE, FCVAR_NOTIFY },
+	"Smarter Suspension: most springs side by side on one wheel (each phys_spring gives at most 50000 of stiffness)", 1, 50)
+function SS.MaxSprings()
+	local n = maxSprings and maxSprings.GetInt and tonumber(maxSprings:GetInt())
+	return (n and n >= 1) and math.floor(n) or 10
+end
+function SS.SpringCount(k)
+	return math_min(SS.MaxSprings(), math_max(1, math.ceil((tonumber(k) or 0) / SPRING_MAX - 1e-9)))
+end
+
 local function spring(plan, st, centerLocal, travelW)
 	local base, wheel = plan.base, st.wheel
 	local centerW = wheel:GetPhysicsObject():LocalToWorld(centerLocal)
@@ -594,9 +775,14 @@ local function spring(plan, st, centerLocal, travelW)
 	-- Natural length = built length + preload: create it with the wheel pulled away from the
 	-- anchor by the preload, then put the wheel back where the player placed it.
 	local tmpPos = wheel:GetPos() - travelW * st.preload
+	local n = st.springs or 1
 	return withPoses(wheel, tmpPos, wheel:GetAngles(), base, base:GetPos(), base:GetAngles(), function()
-		return constraint.Elastic(wheel, base, 0, 0, centerLocal, anchorL,
-			st.constant, st.damping, plan.rdamping, "cable/cable", 0, false)
+		local made = {}
+		for i = 1, n do
+			made[i] = constraint.Elastic(wheel, base, 0, 0, centerLocal, anchorL,
+				st.constant / n, st.damping / n, plan.rdamping, "cable/cable", 0, false)
+		end
+		return made
 	end)
 end
 
@@ -609,6 +795,7 @@ end
 local PACE_BUDGET = 4000 -- expected us of constraint work per tick, every build together (~25% of a 66-tick frame)
 local COST = {
 	posed = 100, -- bearing or spring: freeze and pose both props, build, put them back
+	spring = 45, -- each extra spring made in the same pose (a stiff wheel's springs side by side)
 	rope = 50, link = 50, nocollide = 25, mass = 5,
 }
 SS.PaceBudget, SS.PaceCost = PACE_BUDGET, COST
@@ -666,7 +853,7 @@ local function create(ply, plan, job)
 		elseif plan.nocollide and not IsValid(constraint.Find(wheel, base, "NoCollide", 0, 0)) then
 			keep(constraint.NoCollide(wheel, base, 0, 0)) -- the bearing normally carries the no-collide
 		end
-		local pieces = { { COST.rope, 1 }, { COST.rope, -1 }, { COST.posed, "spring" } }
+		local pieces = { { COST.rope, 1 }, { COST.rope, -1 }, { COST.posed + ((st.springs or 1) - 1) * COST.spring, "spring" } }
 		if st.upLimit then pieces[#pieces + 1] = { COST.rope, "up" } end
 		if st.droopLimit then pieces[#pieces + 1] = { COST.rope, "droop" } end
 		for _, pc in ipairs(pieces) do
@@ -677,7 +864,7 @@ local function create(ply, plan, job)
 			local centerW = wheel:GetPhysicsObject():LocalToWorld(centerLocal)
 			local kind = pc[2]
 			if kind == "spring" then
-				keep(spring(plan, st, centerLocal, travelW))
+				for _, c in ipairs(spring(plan, st, centerLocal, travelW) or {}) do keep(c) end
 			elseif kind == "up" then
 				keep(rope(base, wheel, centerLocal, centerW - travelW * R, st.upLimit, false))
 			elseif kind == "droop" then
@@ -807,7 +994,7 @@ function SS.Build(ply, base, wheels, cfg, onBuilt, onFailed)
 	if not plan then return nil, err end
 	SS.CancelBuild(base)
 	local gone = {}
-	for _, st in ipairs(plan.stations) do SS.RemoveLinks(st.wheel, base, plan.axles == 0, gone) end
+	for _, st in ipairs(plan.stations) do SS.RemoveLinks(st.wheel, base, plan.axles == 0, gone, plan.hull) end
 	if plan.links then SS.RemoveWheelLinks(plan.wheels, gone) end
 	plan.removed, plan.created, plan.ticks, plan.sliceMs = #gone, 0, 0, {}
 	local job = { base = base, plan = plan, created = {}, oldMasses = {}, onBuilt = onBuilt, onFailed = onFailed }

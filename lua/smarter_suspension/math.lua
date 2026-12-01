@@ -92,6 +92,54 @@ function M.distributeLoads(xs, ys, weight)
 	return loads, unsupported
 end
 
+-- Can one physics step follow the built suspension? Each motion (the hull bouncing, rolling and pitching on its
+-- springs, and each wheel on its own spring) with stiffness K, damping C and mass (or inertia) m takes, per step dt,
+-- h = sqrt(K/m) dt and b = C dt / m. A semi-implicit step (Source's) is stable while h^2 + 2b < 4; measured natively
+-- (selftest ss_stiffprobe.lua: a 1100 kg hull rattles from about 4.5 on this estimate, 2200 kg hulls stay steady at
+-- 3.2), so plans keep every motion at or under M.STEP_Q. st[i] = { k, c } per wheel (totals); xs, ys about the centre
+-- of mass; wms: wheel masses; mass, Iroll, Ipitch: the rigid hull. Returns the worst Q, its motion, h^2 and b.
+M.STEP_Q = 3.2
+function M.stepCheck(st, xs, ys, wms, mass, Iroll, Ipitch, dt)
+	local Kz, Cz, Kr, Cr, Kp, Cp = 0, 0, 0, 0, 0, 0
+	local worst, which, wh, wb = -1, "heave", 0, 0
+	local function consider(K, C, m, name)
+		m = max(m, 1e-6)
+		local h2, b = K / m * dt * dt, C * dt / m
+		if h2 + 2 * b > worst then worst, which, wh, wb = h2 + 2 * b, name, h2, b end
+	end
+	for i = 1, #st do
+		local k, c, y2, x2 = st[i][1], st[i][2], ys[i] ^ 2, xs[i] ^ 2
+		Kz, Cz, Kr, Cr, Kp, Cp = Kz + k, Cz + c, Kr + k * y2, Cr + c * y2, Kp + k * x2, Cp + c * x2
+		consider(k, c, wms[i] or 1, "wheel")
+	end
+	consider(Kz, Cz, mass, "heave")
+	consider(Kr, Cr, Iroll, "roll")
+	consider(Kp, Cp, Ipitch, "pitch")
+	return worst, which, wh, wb
+end
+
+-- Scales of stiffness (sk) and damping (sd) that bring every motion to M.STEP_Q or under: damping goes first (it costs
+-- only some settling), stiffness only when the springs alone use most of the margin. Returns sk, sd (1, 1 = untouched).
+function M.stabilize(st, xs, ys, wms, mass, Iroll, Ipitch, dt)
+	local sk, sd = 1, 1
+	local cur = {}
+	for i = 1, #st do cur[i] = { st[i][1], st[i][2] } end
+	for _ = 1, 30 do
+		local q, _, h2, b = M.stepCheck(cur, xs, ys, wms, mass, Iroll, Ipitch, dt)
+		if q <= M.STEP_Q + 1e-9 then break end
+		local fk, fd = 1, 1
+		if h2 <= 0.6 * M.STEP_Q then
+			fd = max(0.02, (M.STEP_Q - h2) / (2 * max(b, 1e-9)) * 0.999)
+		else
+			fk = 0.6 * M.STEP_Q / h2
+			fd = sqrt(fk) -- c = 2 zeta sqrt(k m): softer springs, proportionally less damping
+		end
+		sk, sd = sk * fk, sd * fd
+		for i = 1, #cur do cur[i][1], cur[i][2] = cur[i][1] * fk, cur[i][2] * fd end
+	end
+	return sk, sd
+end
+
 -- Travel angle that lines the travel axis up with the push from a bump of the given height
 -- (the contact force points from the bump edge to the wheel centre).
 function M.bumpAngle(radius, bumpHeight)
@@ -117,6 +165,9 @@ function M.plan(p)
 		local k = (p.mode == M.MODE_STIFFNESS) and (p.sprungMass / n) * omega2 or m * omega2
 		if xReach > 0 then k = k * max(0.05, 1 + (p.bias or 0) * p.xs[i] / xReach) end
 		if (p.overrideConstant or 0) > 0 then k = p.overrideConstant end
+		-- the stiffest a wheel can really be (GMod's per-spring cap x the springs allowed): ask for more and the springs
+		-- are this soft anyway, so plan the preload and damping on what is delivered
+		if p.kMax and k > p.kMax then k, out.limited = p.kMax, true end
 
 		local c = 2 * (p.dampingRatio or 0.7) * sqrt(k * m)
 		if (p.overrideDamping or 0) > 0 then c = p.overrideDamping end

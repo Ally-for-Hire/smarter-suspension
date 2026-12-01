@@ -9,7 +9,9 @@
 -- (M.arm), tilting adds m*g*H*angle (it wants to tip further) and a turn or stop adds m*a*H, the tyres' grip acting at
 -- the ground. The wheels lean with the hull (their tilt is locked to it), so each wheel's own weight adds wm*r to that
 -- lever, its centre r above the ground: M.moment is the sum, and heavy road wheels lean a hull noticeably harder. Wheels follow the road (no wheel hop). Hull inertia is estimated from the
--- wheel footprint, so the motion is a close approximation, not a replay of VPhysics.
+-- wheel footprint, so the motion is a close approximation, not a replay of VPhysics. A physical turret (parts behind a
+-- yaw joint) is built level at its average position; veh.swing (kg x units) is how far its weight can swing off that,
+-- and the hard-turn and hard-stop leans count it swung the worst way.
 local M = {}
 
 local abs, sqrt, max, min, cos, pi, floor = math.abs, math.sqrt, math.max, math.min, math.cos, math.pi, math.floor
@@ -229,7 +231,8 @@ function M.metrics(veh, opts)
 		zsum = zsum + s.c / (2 * sqrt(s.k * mi))
 	end
 	out.freq, out.zeta = fsum / n, zsum / n
-	local a = M.HARD * M.G
+	-- a physical turret swung to the outside of the turn (or over the front) adds G x swing to the push's a x W
+	local a = M.HARD * M.G + M.G * (veh.swing or 0) / max(M.moment(veh), 1e-6)
 	local _, _, roll = M.static(veh, 0, a)
 	local _, pitch = M.static(veh, a, 0)
 	out.tips = roll == nil or pitch == nil
@@ -296,14 +299,15 @@ function M.targetLean(firmness)
 end
 
 -- veh1: the vehicle with its springs planned at 1 Hz (every k grows with f^2). Solves the steady hard-turn and
--- hard-stop lean a W / (f^2 R - g W) = target for f (W = M.moment), takes the firmer of the two, and clamps to [fmin, fmax].
+-- hard-stop lean (a W + g S) / (f^2 R - g W) = target for f (W = M.moment, S = veh.swing, a physical turret's
+-- worst-case moment), takes the firmer of the two, and clamps to [fmin, fmax].
 function M.solveFrequency(veh1, leanDeg)
 	local W = M.moment(veh1)
 	local R, P = 0, 0
 	for _, s in ipairs(veh1.stations) do
 		R, P = R + s.k * s.y * s.y, P + s.k * s.x * s.x
 	end
-	local need = W * (M.HARD * M.G / (max(leanDeg, 0.01) * pi / 180) + M.G)
+	local need = (M.HARD * M.G * W + M.G * (veh1.swing or 0)) / (max(leanDeg, 0.01) * pi / 180) + M.G * W
 	local f2 = 0
 	if R > 1e-6 then f2 = need / R end
 	if P > 1e-6 then f2 = max(f2, need / P) end

@@ -110,5 +110,34 @@ end
 near(M.bumpAngle(42, 12), 44.4, 0.1, "bump angle r42 h12")
 near(M.bumpAngle(42, 0), 0, 1e-9, "no bump, no angle")
 
+-- Physics-step stability, on the rigs measured natively (selftest ss_stiffprobe.lua): six 100 kg wheels at x -70/0/70,
+-- y +-60, 150000 a wheel with the damper capped at 4092, on a 180 x 90 x 6 plate. 1100 kg rattled, 2200 kg stayed steady.
+do
+	local xs, ys, wms = { -70, 0, 70, -70, 0, 70 }, { -60, -60, -60, 60, 60, 60 }, { 100, 100, 100, 100, 100, 100 }
+	local function plate(m) -- roll and pitch inertia of the plate, kg in^2
+		local a, b, c = 180, 90, 6
+		return m * (b * b + c * c) / 12, m * (a * a + c * c) / 12
+	end
+	local function rigSt(k, c) local st = {} for i = 1, 6 do st[i] = { k, c } end return st end
+	local dt = 1 / 66
+	local Ir1, Ip1 = plate(1100)
+	local q1, m1 = M.stepCheck(rigSt(150000, 4092), xs, ys, wms, 1100, Ir1, Ip1, dt)
+	local Ir2, Ip2 = plate(2200)
+	local q2 = M.stepCheck(rigSt(150000, 4092), xs, ys, wms, 2200, Ir2, Ip2, dt)
+	local q3 = M.stepCheck(rigSt(130000, 4092), xs, ys, wms, 1100, Ir1, Ip1, dt)
+	truthy(q1 > M.STEP_Q and m1 == "roll", ("1100 kg at 150000 is past the limit, in roll: Q %.2f"):format(q1))
+	truthy(q2 <= M.STEP_Q, ("2200 kg at 150000 is inside it: Q %.2f"):format(q2))
+	truthy(q3 > M.STEP_Q, ("1100 kg at 130000 (steady natively, Q %.2f) is still past the safety margin"):format(q3))
+	local sk, sd = M.stabilize(rigSt(150000, 4092), xs, ys, wms, 1100, Ir1, Ip1, dt)
+	local st = rigSt(150000 * sk, 4092 * sd)
+	truthy(sk == 1 and sd < 1 and M.stepCheck(st, xs, ys, wms, 1100, Ir1, Ip1, dt) <= M.STEP_Q + 1e-6,
+		("stabilize: damping eased first (sk %.2f, sd %.2f), then inside the limit"):format(sk, sd))
+	local hk, hd = M.stabilize(rigSt(600000, 4092), xs, ys, wms, 1100, Ir1, Ip1, dt)
+	truthy(hk < 1 and M.stepCheck(rigSt(600000 * hk, 4092 * hd), xs, ys, wms, 1100, Ir1, Ip1, dt) <= M.STEP_Q + 1e-6,
+		("stabilize: springs alone past the margin are softened too (sk %.2f)"):format(hk))
+	local ok1, ok2 = M.stabilize(rigSt(150000, 4092), xs, ys, wms, 2200, Ir2, Ip2, dt)
+	truthy(ok1 == 1 and ok2 == 1, "stabilize leaves a stable build alone")
+end
+
 print(("%d checks, %d failures"):format(checks, failures))
 os.exit(failures == 0 and 0 or 1)

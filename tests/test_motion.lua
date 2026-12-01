@@ -188,6 +188,17 @@ do
 	-- the tall, narrow build on big wheels runs into the ceiling; a very wide one into the floor
 	near(solved({ 58, -58, 58, -58 }, { -26, -26, 26, 26 }, 900, -18, 36, 75), S.fmax, 1e-9, "tall narrow build clamps at fmax")
 	near(solved({ 80, -80, 80, -80 }, { -70, -70, 70, 70 }, 2000, 0, 15, 0), S.fmin, 1e-9, "very wide soft build clamps at fmin")
+	-- a physical turret: its worst-case swing (kg x units) adds a moment g S to the hard turn's a W. Solved with it, the
+	-- lean with the turret swung out hits the target; without it, the same springs lean less
+	local function swung(v, S) v.swing = S return v end
+	local fS = Mo.solveFrequency(swung(car(tbx, tby, 1060, -11, 21, 1), 3600), Mo.targetLean(50))
+	ok(fS > f5 + 0.05, ("a swinging turret takes firmer springs: %.2f vs %.2f Hz"):format(fS, f5))
+	near(Mo.metrics(swung(car(tbx, tby, 1060, -11, 21, fS), 3600)).lean, S.mid, 0.01, "turret swung out: lean hits the target")
+	ok(Mo.metrics(car(tbx, tby, 1060, -11, 21, fS)).lean < S.mid, "same springs, no turret: leans less")
+	local Wm = Mo.moment(car(tbx, tby, 1060, -11, 21, 3))
+	local _, _, rSw = Mo.static(car(tbx, tby, 1060, -11, 21, 3), 0, Mo.HARD * Mo.G + Mo.G * 3600 / Wm)
+	near(Mo.metrics(swung(car(tbx, tby, 1060, -11, 21, 3), 3600)).lean, math.abs(math.deg(rSw)), 1e-9,
+		"metrics: the swing is a push of g S / W on top of the hard turn")
 
 	-- auto bias (the firmest rear that costs no ride), on the layouts measured natively in ss_steertest.lua:
 	-- weight ahead of the wheels' middle takes a strong rear bias, weight behind takes none
