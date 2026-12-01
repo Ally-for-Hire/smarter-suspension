@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
 
 - **A much shorter simple menu.** It now has the preview, Build and Remove, Firmness, Ride height, Travel angle
   and the Wheels choice, with one line of text: every slider says what it does as you drag it. The ball-socket
