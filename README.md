@@ -16,6 +16,11 @@
 baseplate, click the wheels, and deploy. The tool reads the real masses of your contraption and builds a level,
 damped suspension that holds that exact ride height, with the minimum number of constraints.
 
+<p align="center">
+  <img src="docs/images/ingame.gif" alt="In game: deploying the suspension on a six-wheel tank, then driving and turning it" width="80%"><br>
+  <sub>In game: wheels picked, E + right click, and the tank drives off level.</sub>
+</p>
+
 ## See it move
 
 You should not have to build, drive and guess. The tool menu shows how your suspension will move **before** you

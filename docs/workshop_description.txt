@@ -6,6 +6,10 @@ No more placing elastics one wheel at a time, guessing constants, and watching t
 
 [img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/banner.gif[/img]
 
+[h2]In game[/h2]
+Wheels picked, E + right click, and the tank drives off level:
+[img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/ingame.gif[/img]
+
 [h2]Why it rides better[/h2]
 [list]
 [*][b]It weighs your build.[/b] Everything constrained to the baseplate counts. Each wheel's spring is sized for the load it really carries, so a heavy turret at the back does not tip the hull.

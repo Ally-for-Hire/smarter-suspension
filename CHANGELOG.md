@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.5.1
 
 - Fixed: the tool gun's top-left help box showed `#tool.smarter_suspension.0`. It now lists the controls with the
   usual mouse and E icons: right click baseplate, left click wheels, E + right click build, reload clear,
   E + reload remove.
+- The README and Workshop page show the tool in game, and their animations loop without pausing.
 
 ## 1.5.0
 
