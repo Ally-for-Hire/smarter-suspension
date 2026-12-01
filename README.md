@@ -39,10 +39,35 @@ settings you are dragging, with what you will feel written underneath.
 - **BRAKE**: side view of a hard stop. The nose dips.
 - Springs turn from amber to red as they squash, and their coils bunch up.
 - **SPRINGS / SETTLES / LEAN / DIVE** say it in words: `MEDIUM`, `ONE BOUNCE`, `FLAT`.
+- **TIPS AT** says how hard a push has to be to roll the whole vehicle over its wheels.
 - Click a tab to hold that scene. *Still pictures* in Display freezes it.
 - Every slider says what its value does as you drag it.
 
 </td>
+</tr>
+</table>
+
+### Weird wheels welcome
+
+<table>
+<tr>
+<td>
+
+Huge wheels, wheels set close together, a hull slung between or below the axles: the preview draws **your** hull
+and wheels at their real sizes and heights, and only the motion is enlarged.
+
+Big wheels lift the weight off the ground and close-set wheels give it little to lean on, so some builds want to
+flip no matter how the springs are tuned. **TIPS AT** tells you how hard a sideways or end-over-end push has to be to
+roll it over:
+
+- **STABLE** (1 g or more): a wheel only grips at about 1 g, so turning alone cannot flip it.
+- **RISKY** (0.6 to 1 g): a hard turn, a slope or a jolt can.
+- **TOPPLES** (under 0.6 g): it rolls over in an ordinary hard turn, and the TURN scene shows it.
+
+The HUD warns as well. Springs barely change this: wider-set wheels or lower weight do.
+
+</td>
+<td width="45%"><img src="docs/images/weird-wheels.gif" alt="A top-heavy build on big, close-set wheels rolling over in a hard turn" width="100%"></td>
 </tr>
 </table>
 
@@ -178,6 +203,7 @@ it on paste, rotated pastes included. The stock GMod duplicator does not, so use
 | "damper(s) limited to stay stable on light wheels" | See [Tuning](#tuning): heavier wheels or a lower damping ratio |
 | "Centre of mass is outside the wheels" | Some wheels would lift. Move wheels outward or move weight inward |
 | "Preload is close to the spring length" | Raise Spring length in Geometry |
+| "Can flip sideways (or end over end) at ... g" | The weight sits high for how far out the wheels reach. Set the wheels wider or carry weight lower; stiffer springs barely help |
 | Hull sits lower than built | Something heavy was added after building. Rebuild (E + right click again) |
 | Wheels shake | Lower the damping ratio, or make the wheels heavier |
 | Hull is light but sags anyway | Parented props weigh nothing physically; welded ones do. The HUD shows the mass it read |

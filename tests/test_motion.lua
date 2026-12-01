@@ -81,7 +81,43 @@ do
 	ok(th == 0 or math.abs(th) < 1e-9, "turn has no pitch")
 end
 
--- 6. The example tank uses the planner and the damper cap.
+-- 6. Whole-vehicle tip-over: closed form on stiff springs, a tall narrow vehicle topples, the example tank does not.
+do
+	local function custom(side, r, zc, f)
+		local xs, ys = { 60, -60, 60, -60 }, { -side, -side, side, side }
+		local p = Ma.plan({ xs = xs, ys = ys, sprungMass = 1000, gravity = Mo.G, frequency = f, dampingRatio = 0.7, mode = 1,
+			bias = 0, travelAngle = 0, rideOffset = 0, overrideConstant = 0, overrideDamping = 0, overridePreload = -1 })
+		local v = { mass = 1000, h = -zc, radius = r, wheelMass = 0, stations = {} }
+		for i = 1, 4 do v.stations[i] = { x = xs[i], y = ys[i], z = zc, r = r, k = p.stations[i].constant, c = p.stations[i].damping, m = p.stations[i].mass } end
+		return v
+	end
+	-- wheel centres level with the weight: no lean shift, so the push to tip is exactly half track / height = 40 / 30
+	local flat = Mo.tipping(custom(40, 30, 0, 2))
+	near(flat.lat, 40 / 30, 1e-9, "tip push with the weight level with the axles")
+	-- softer springs let the weight lean out, so it tips sooner; stiffer ones approach the rigid value
+	local soft, stiff = Mo.tipping(custom(40, 30, -15, 0.8)), Mo.tipping(custom(40, 30, -15, 4))
+	ok(soft.lat < stiff.lat and stiff.lat < 40 / 45 + 1e-9, ("softer tips sooner: %.3f < %.3f"):format(soft.lat, stiff.lat))
+	-- big wheels close together: tips in a 0.5 g turn and the turn scene shows it rolling over
+	local tall = custom(18, 40, -20, 2)
+	local mt = Mo.metrics(tall)
+	ok(mt.tip < 0.5 and Mo.words(mt).tip == "TOPPLES", ("big close wheels topple: %.2f g"):format(mt.tip))
+	local fr = Mo.scene(tall, "turn")
+	local pk = 0
+	for _, f in ipairs(fr) do pk = math.max(pk, f.tip) end
+	ok(pk > 1, ("turn scene rolls it over: %.2f rad"):format(pk))
+	-- the example tank stays on its wheels
+	local ex = tank(1.5, 0.7)
+	local fe = Mo.scene(ex, "turn")
+	local pe = 0
+	for _, f in ipairs(fe) do pe = math.max(pe, f.tip) end
+	ok(pe == 0 and Mo.words(Mo.metrics(ex)).tip == "STABLE", "example tank stays on its wheels")
+	-- wheel centres above the weight (huge wheels, hull slung low) are handled: lean is a pendulum, not a tip
+	local slung = custom(40, 60, 20, 1.5)
+	local _, _, ph = Mo.static(slung, 0, 300)
+	ok(ph ~= nil and Mo.tipping(slung).lat > 0, "hull slung below the axles is stable")
+end
+
+-- 7. The example tank uses the planner and the damper cap.
 do
 	local v = tank(3.0, 1.2)
 	for _, s in ipairs(v.stations) do ok(s.c <= 0.62 * 100 * 66 + 1e-6, "example damping is capped") end

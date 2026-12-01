@@ -81,8 +81,37 @@ local function ramp(t, t0, t1, rise)
 	return 1
 end
 
+-- Whole-vehicle tip-over. The vehicle rolls over its outermost wheels when the sideways push times the height of
+-- the weight above the ground beats gravity times the distance from the weight to that wheel line. Big wheels raise
+-- the weight; wheels close together shorten the distance; soft springs let the hull lean out and shorten it further.
+-- Station fields used: x, y (from the sprung centre of mass), z (wheel centre height, default -veh.h), r (radius).
+-- Returns the push (in g) that tips it sideways and over the front or rear, plus the geometry used.
+function M.tipping(veh)
+	local n = #veh.stations
+	local m, mw = veh.mass, veh.wheelMass or 0
+	local x0, x1, y0, y1, ground = 1e9, -1e9, 1e9, -1e9, 1e9
+	for _, s in ipairs(veh.stations) do
+		x0, x1, y0, y1 = min(x0, s.x), max(x1, s.x), min(y0, s.y), max(y1, s.y)
+		ground = min(ground, (s.z or -veh.h) - (s.r or veh.radius or 20))
+	end
+	-- height of the whole vehicle's weight (hull and wheels) above the ground
+	local wz = 0
+	for _, s in ipairs(veh.stations) do wz = wz + ((s.z or -veh.h) - ground) * mw / n end
+	local H = max(1, (m * -ground + wz) / (m + mw))
+	local frac = m / (m + mw) -- only the hull leans on the springs
+	local _, _, ph1 = M.static(veh, 0, 1)
+	local _, th1 = M.static(veh, 1, 0)
+	local out = { H = H, side = min(-y0, y1), ends = min(-x0, x1), front = x1, right = y1, frac = frac }
+	if not ph1 or not th1 then out.lat, out.long = 0, 0 return out end
+	local lean = abs(veh.h) * frac * M.G -- outward shift of the weight per g, per radian of lean per unit push
+	out.lat = max(0, out.side / (H + lean * abs(ph1)))
+	out.long = max(0, out.ends / (H + lean * abs(th1)))
+	return out
+end
+
 -- One scene. kind: "bump" | "turn" | "brake". Returns frames at M.FPS with z, th, ph, a (0-1: how much of the
--- hard turn or stop is applied), per-wheel road u and spring compression (positive = squashed).
+-- hard turn or stop is applied), per-wheel road u, spring compression (positive = squashed) and tip (radians the
+-- whole vehicle has rolled over its outer wheels in a turn, or over its front wheels when braking; 0 = on all wheels).
 function M.scene(veh, kind, opts)
 	opts = opts or {}
 	local dt, sub = 1 / M.FPS, 8
@@ -97,6 +126,12 @@ function M.scene(veh, kind, opts)
 	local dur = kind == "bump" and (lead + (x1 - x0) + bumpLen) / speed + 2.0 or 3.6
 	local z, th, ph, vz, vth, vph = 0, 0, 0, 0, 0, 0
 	local frames = { kind = kind, dur = dur, bump = bumpH, bumpLen = bumpLen, speed = speed, lead = lead, front = x1 }
+	-- rollover about the outer (turn) or front (brake) wheel line: psi >= 0, inertia of the vehicle about that line
+	local tp = kind ~= "bump" and M.tipping(veh) or nil
+	local psi, vpsi = 0, 0
+	local dist0 = tp and (kind == "turn" and tp.right or tp.front) or 0
+	local mt = m + (veh.wheelMass or 0)
+	local Ip = tp and mt * (dist0 * dist0 + tp.H * tp.H) * 1.3 or 1
 	local u, ud = {}, {}
 	local steps = floor(dur * M.FPS + 0.5)
 	for f = 0, steps do
@@ -122,10 +157,25 @@ function M.scene(veh, kind, opts)
 				if abs(th) > 0.5 then th, vth = th > 0 and 0.5 or -0.5, 0 end
 				if abs(ph) > 0.5 then ph, vph = ph > 0 and 0.5 or -0.5, 0 end
 				if abs(z) > 200 then z, vz = z > 0 and 200 or -200, 0 end
+				if tp then
+					-- the hull's lean moves the weight toward the wheel line it would tip over (turn left: right side;
+					-- braking: front), shortening the lever that keeps it down
+					local acc = kind == "turn" and aLat or aLong
+					local shift = (kind == "turn" and -ph or -th) * veh.h * tp.frac
+					local d = dist0 - shift
+					local cp, sp = cos(psi), math.sin(psi)
+					local tau = mt * (acc * (d * sp + tp.H * cp) - G * (d * cp - tp.H * sp))
+					if psi > 0 or tau > 0 then
+						vpsi = vpsi + tau / Ip * h
+						psi = psi + vpsi * h
+						if psi <= 0 then psi, vpsi = 0, 0 end
+						if psi >= 1.4 then psi, vpsi = 1.4, 0 end -- on its side
+					end
+				end
 			end
 		end
 		local t = f * dt
-		local fr = { t = t, z = z, th = th, ph = ph, u = {}, comp = {}, a = kind == "bump" and 0 or ramp(t, 0.3, 2.0, 0.25) }
+		local fr = { t = t, z = z, th = th, ph = ph, u = {}, comp = {}, a = kind == "bump" and 0 or ramp(t, 0.3, 2.0, 0.25), tip = psi }
 		for i = 1, n do
 			local s = veh.stations[i]
 			fr.u[i] = u[i] or 0
@@ -152,6 +202,10 @@ function M.metrics(veh, opts)
 	out.tips = roll == nil or pitch == nil
 	out.lean = roll and abs(roll) * 180 / pi or 90
 	out.dive = pitch and abs(pitch) * 180 / pi or 90
+	local tp = M.tipping(veh)
+	out.tipLat, out.tipLong = tp.lat, tp.long
+	out.tip = min(tp.lat, tp.long) -- the push, in g, that rolls the whole vehicle over (sideways or end over end)
+	out.tipSide = tp.lat <= tp.long
 	-- settling after the bump: from the moment the last wheel leaves it
 	local fr = M.scene(veh, "bump", opts)
 	local _, _, x0, x1 = M.inertia(veh)
@@ -189,24 +243,28 @@ function M.words(mt)
 	w.freq = mt.freq < 1.2 and "SOFT" or (mt.freq <= 2.2 and "MEDIUM" or "FIRM")
 	w.lean = mt.tips and "TIPS OVER" or (mt.lean < 1.5 and "FLAT" or (mt.lean < 4 and "SOME LEAN" or "LEANS A LOT"))
 	w.dive = mt.tips and "TIPS OVER" or (mt.dive < 1.5 and "FLAT" or (mt.dive < 4 and "SOME DIVE" or "DIVES A LOT"))
+	-- a GMod wheel grips at about 1 g, so a vehicle that needs more than that to tip cannot be tipped by turning alone
+	w.tip = mt.tip == nil and "" or (mt.tip < 0.6 and "TOPPLES" or (mt.tip < 1.0 and "RISKY" or "STABLE"))
 	w.bounce = mt.bounces == 0 and "NO BOUNCE" or (mt.bounces == 1 and "ONE BOUNCE" or (mt.bounces .. " BOUNCES"))
 	return w
 end
 
--- An example tank for previews before anything is selected: 6 wheels, 1500 kg hull, 100 kg wheels.
+-- An example tank for previews before anything is selected: 6 wheels, 1500 kg hull, 100 kg wheels of radius 20 whose
+-- centres sit 10 below the hull's centre of mass, the hull between the two rows of wheels.
 function M.example(plan, cfg)
 	local xs, ys = { 72, 0, -72, 72, 0, -72 }, { -52, -52, -52, 52, 52, 52 }
 	local mass = 1500
 	local p = plan({ xs = xs, ys = ys, sprungMass = mass, gravity = M.G, frequency = cfg.frequency, dampingRatio = cfg.damping_ratio,
 		mode = cfg.mode, bias = cfg.bias, travelAngle = 0, rideOffset = 0, overrideConstant = cfg.override_constant,
 		overrideDamping = cfg.override_damping, overridePreload = -1 })
-	local veh = { mass = mass, h = 10, radius = 20, stations = {}, example = true }
+	local veh = { mass = mass, h = 10, radius = 20, wheelMass = 600, stations = {}, example = true,
+		hull = { x0 = -86, x1 = 86, y0 = -40, y1 = 40, z0 = -8, z1 = 16 } }
 	local cmax = 0.62 * 100 * 66
 	for i = 1, 6 do
 		local s = p.stations[i]
 		local c = s.damping
 		if (cfg.override_damping or 0) <= 0 then c = min(c, cmax) end
-		veh.stations[i] = { x = xs[i], y = ys[i], k = s.constant, c = c, m = s.mass }
+		veh.stations[i] = { x = xs[i], y = ys[i], z = -10, r = 20, k = s.constant, c = c, m = s.mass }
 	end
 	return veh
 end

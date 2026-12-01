@@ -884,19 +884,47 @@ local SCENES = {
 }
 FX.motion = { scene = 1, pinned = false, t0 = 0 }
 local TAB_H, ANIM_H, ROW_H, FOOT_H = 32, 150, 26, 26
-FX.PREVIEW_H = TAB_H + 6 + ANIM_H + 8 + 4 * ROW_H + FOOT_H
+FX.PREVIEW_H = TAB_H + 6 + ANIM_H + 8 + 5 * ROW_H + FOOT_H
 
--- The selected vehicle in the model's frame: x forward, y right, from the sprung centre of mass.
+-- The selected vehicle in the model's frame: x forward, y right, z up, all from the sprung centre of mass. Wheel
+-- heights and radii are real, so big wheels, wheels above the hull or a hull slung low all draw and behave as built.
+local function axisRange(mn, mx, ax)
+	local lo, hi = 0, 0
+	for _, k in ipairs({ "x", "y", "z" }) do
+		local p, q = ax[k] * mn[k], ax[k] * mx[k]
+		lo, hi = lo + mmin(p, q), hi + mmax(p, q)
+	end
+	return lo, hi
+end
+
 local function vehicleFromView(v)
-	local veh = { mass = v.mass or 1000, stations = {} }
+	local veh = { mass = v.mass or 1000, wheelMass = v.wheelMass or 0, stations = {} }
 	local hsum, rsum = 0, 0
+	local x0, x1, y0, y1, zs = 1e9, -1e9, 1e9, -1e9, 0
 	for i, s in ipairs(v.stations) do
 		local d = s.cL - v.comL
-		veh.stations[i] = { x = d:Dot(v.fwd), y = d:Dot(v.right), k = s.k, c = s.c, m = s.m }
-		hsum, rsum = hsum - d:Dot(v.up), rsum + (s.r or 20)
+		local st = { x = d:Dot(v.fwd), y = d:Dot(v.right), z = d:Dot(v.up), r = s.r or 20, k = s.k, c = s.c, m = s.m }
+		veh.stations[i] = st
+		hsum, rsum = hsum - st.z, rsum + st.r
+		x0, x1, y0, y1, zs = mmin(x0, st.x - st.r), mmax(x1, st.x + st.r), mmin(y0, st.y), mmax(y1, st.y), zs + st.z
 	end
-	veh.h = mmax(0, hsum / #v.stations)
-	veh.radius = mmax(4, rsum / #v.stations)
+	local n = #v.stations
+	veh.h = hsum / n -- may be negative: wheel centres above the weight
+	veh.radius = mmax(4, rsum / n)
+	-- hull: the baseplate's own box when the client has it, otherwise a plain box between the wheel rows
+	local base = Entity and Entity(v.base or 0)
+	if IsValid(base) and base.OBBMins then
+		local mn, mx, c0 = base:OBBMins(), base:OBBMaxs(), v.comL
+		local a0, a1 = axisRange(mn, mx, v.fwd)
+		local b0, b1 = axisRange(mn, mx, v.right)
+		local c0lo, c0hi = axisRange(mn, mx, v.up)
+		local cx, cy, cz = c0:Dot(v.fwd), c0:Dot(v.right), c0:Dot(v.up)
+		veh.hull = { x0 = a0 - cx, x1 = a1 - cx, y0 = b0 - cy, y1 = b1 - cy, z0 = c0lo - cz, z1 = c0hi - cz }
+	else
+		local r = veh.radius
+		veh.hull = { x0 = x0, x1 = x1, y0 = y0 + 0.4 * r, y1 = y1 - 0.4 * r, z0 = zs / n - 0.1 * r, z1 = zs / n + 1.1 * r }
+		if veh.hull.y1 - veh.hull.y0 < r then veh.hull.y0, veh.hull.y1 = y0, y1 end
+	end
 	return veh
 end
 
@@ -935,6 +963,19 @@ local function motionData()
 	c.words = Motion.words(c.metrics)
 	local _, _, x0, x1, y0, y1 = Motion.inertia(veh)
 	c.x0, c.x1, c.y0, c.y1, c.r = x0, x1, y0, y1, veh.radius or 20
+	local hb = veh.hull or { x0 = x0 - c.r, x1 = x1 + c.r, y0 = y0, y1 = y1, z0 = -0.5 * c.r, z1 = 0.5 * c.r }
+	c.hull = hb
+	c.ground, c.top = 1e9, hb.z1
+	c.ax0, c.ax1, c.ay0, c.ay1 = hb.x0, hb.x1, hb.y0, hb.y1
+	for _, s in ipairs(veh.stations) do
+		s.z, s.r = s.z or -veh.h, s.r or c.r
+		c.ground = mmin(c.ground, s.z - s.r)
+		c.top = mmax(c.top, s.z + 1.6 * s.r)
+		c.ax0, c.ax1 = mmin(c.ax0, s.x - s.r), mmax(c.ax1, s.x + s.r)
+		c.ay0, c.ay1 = mmin(c.ay0, s.y - 0.35 * s.r), mmax(c.ay1, s.y + 0.35 * s.r)
+	end
+	c.top = c.top + bump -- headroom for the enlarged bump
+	c.front, c.right = x1, y1
 	c.side = columns(veh, "x", function(a, b) return a.y > b.y end)
 	c.rear = columns(veh, "y", function(a, b) return a.x < b.x end)
 	for i, sc in ipairs(SCENES) do
@@ -993,24 +1034,6 @@ local function coil(ax, ay, bx, by, wd, turns)
 end
 
 local POLY = { { x = 0, y = 0 }, { x = 0, y = 0 }, { x = 0, y = 0 }, { x = 0, y = 0 } }
--- The hull: bottom edge from (ax, ay) to (bx, by), hh pixels tall.
-local function hullShape(ax, ay, bx, by, hh, fillA, lineA)
-	POLY[1].x, POLY[1].y = ax, ay - hh
-	POLY[2].x, POLY[2].y = bx, by - hh
-	POLY[3].x, POLY[3].y = bx, by
-	POLY[4].x, POLY[4].y = ax, ay
-	if fillA > 0 then
-		draw.NoTexture()
-		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, fillA)
-		surface.DrawPoly(POLY)
-	end
-	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, lineA)
-	for i = 1, 4 do
-		local p, q = POLY[i], POLY[i % 4 + 1]
-		surface.DrawLine(p.x, p.y, q.x, q.y)
-	end
-end
-
 local function springCol(comp, E, restUnits)
 	-- squashed springs heat from amber to red (their coils also bunch up, so colour is never the only cue)
 	local t = comp * E / restUnits * 1.6
@@ -1030,83 +1053,140 @@ local function chevron(x, y, sz, sgn, a)
 	end
 end
 
--- Side view (front to the right): road, hull, near-side springs and wheels.
+-- Views. Real proportions: the hull box, wheel sizes and heights come from the vehicle (or the example tank); only
+-- the motion is enlarged. pos(a, z) maps a position across the view (x in the side view, y in the rear view) and a
+-- height from the weight to the screen; T() then turns the whole picture about the wheel line when it rolls over.
+local VS, VCX, VGY, VG = 1, 0, 0, 0 -- scale, screen x of a = 0, screen y of the ground, ground height
+local TPX, TPY, TPC, TPS = 0, 0, 1, 0
+local function pos(a, z) return VCX + a * VS, VGY - (z - VG) * VS end
+local function T(x, y)
+	local dx, dy = x - TPX, y - TPY
+	return TPX + dx * TPC - dy * TPS, TPY + dx * TPS + dy * TPC
+end
+
+local function fitView(c, X, Y, W, H, a0, a1)
+	VG = c.ground
+	VS = mmin(W * 0.84 / mmax(1, a1 - a0), (H - 44) / mmax(1, c.top - VG))
+	VCX = X + W / 2 - (a0 + a1) / 2 * VS
+	VGY = Y + H - 16
+end
+
+local function setTip(fr, pivotA)
+	local psi = mmin(fr.tip or 0, 1.0)
+	TPX, TPY = pos(pivotA, VG)
+	TPC, TPS = mcos(psi), msin(psi)
+end
+
+local function lineT(x1, y1, x2, y2)
+	local a, b = T(x1, y1)
+	local c2, d = T(x2, y2)
+	surface.DrawLine(a, b, c2, d)
+end
+
+-- A box from four screen corners (clockwise from top left), turned by T; fill alpha 0 = outline only.
+local function boxT(x1, y1, x2, y2, x3, y3, x4, y4, fillCol, lineA, thick)
+	POLY[1].x, POLY[1].y = T(x1, y1)
+	POLY[2].x, POLY[2].y = T(x2, y2)
+	POLY[3].x, POLY[3].y = T(x3, y3)
+	POLY[4].x, POLY[4].y = T(x4, y4)
+	if fillCol then
+		draw.NoTexture()
+		surface.SetDrawColor(fillCol.r, fillCol.g, fillCol.b, fillCol.a)
+		surface.DrawPoly(POLY)
+	end
+	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, lineA)
+	for i = 1, 4 do
+		local p, q = POLY[i], POLY[i % 4 + 1]
+		surface.DrawLine(p.x, p.y, q.x, q.y)
+		if thick then surface.DrawLine(p.x + 1, p.y, q.x + 1, q.y) end
+	end
+end
+
+-- The hull box with its rest pose as a dim ghost. disp(a) = enlarged hull movement (pixels, up +) at view position a.
+local HULL_FILL = Color(AMBER.r, AMBER.g, AMBER.b, 50)
+local function hullView(a0, a1, z0, z1, d0, d1)
+	local lx, ty = pos(a0, z1)
+	local rx, by = pos(a1, z0)
+	boxT(lx, ty, rx, ty, rx, by, lx, by, nil, 50)
+	boxT(lx, ty - d0, rx, ty - d1, rx, by - d1, lx, by - d0, HULL_FILL, 240, true)
+end
+
+local function wheelSide(sx, sy, R, spin)
+	local x, y = T(sx, sy)
+	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 255)
+	ringLine(x, y, R, 28)
+	ringLine(x, y, R - 1, 28)
+	for q = 0, 2 do
+		local a = -spin + q * 2.094
+		surface.DrawLine(x, y, x + mcos(a) * R * 0.8, y + msin(a) * R * 0.8)
+	end
+	surface.SetDrawColor(BLUE.r, BLUE.g, BLUE.b, 255)
+	ringLine(x, y, mmax(2, R * 0.18), 10)
+end
+
+-- A strut: coil from the wheel up to its anchor on the hull, heating red as it squashes.
+local function strut(hx, hy, ax, ay, comp, E, rest, wd)
+	springCol(comp, E, rest)
+	local a, b = T(hx, hy)
+	local c2, d = T(ax, ay)
+	coil(a, b, c2, d, mmax(3, wd), 6)
+end
+
+-- Side view (front to the right): road, hull, near-side wheels and their struts.
 local function drawSide(c, fr, E, X, Y, W, H)
-	local r = c.r
-	local s = mmin(W * 0.8 / ((c.x1 - c.x0) + 2.4 * r), H * 0.6 / (3.5 * r))
-	local cx = X + W / 2 - (c.x0 + c.x1) / 2 * s
-	local gy = Y + H - 16
-	local wcy = gy - r * s
-	local hb = wcy - 1.6 * r * s
-	local k = s * E
-	-- road, with the bump drawn at the same enlargement as the motion
+	fitView(c, X, Y, W, H, c.ax0, c.ax1)
+	setTip(fr, c.front) -- a hard stop can tip it over the front wheels
+	local k = VS * E
+	local _, gy = pos(0, VG)
 	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 210)
 	local px, py
 	for i = 0, 48 do
 		local sx = X + 4 + (W - 8) * i / 48
-		local u = fr.bx and Motion.bumpAt((sx - cx) / s - fr.bx, c.bump, c.bumpLen) or 0
+		local u = fr.bx and Motion.bumpAt((sx - VCX) / VS - fr.bx, c.bump, c.bumpLen) or 0
 		local sy = gy - u * k
 		if px then surface.DrawLine(px, py, sx, sy) surface.DrawLine(px, py + 1, sx, sy + 1) end
 		px, py = sx, sy
 	end
 	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 70)
-	local off = (fr.dist * s) % 16
+	local off = (fr.dist * VS) % 16
 	for hx = X + 12 - off, X + W - 6, 16 do surface.DrawLine(hx, gy + 4, hx - 5, gy + 10) end
-	-- hull: dim ghost at rest, live hull on top
-	local hh = 0.9 * r * s
-	local ax, bx = c.x0 - 0.7 * r, c.x1 + 0.7 * r
-	hullShape(cx + ax * s, hb, cx + bx * s, hb, hh, 0, 50)
-	hullShape(cx + ax * s, hb - (fr.z + ax * fr.th) * k, cx + bx * s, hb - (fr.z + bx * fr.th) * k, hh, 50, 240)
-	local spin = fr.dist / r
+	local hb = c.hull
+	hullView(hb.x0, hb.x1, hb.z0, hb.z1, (fr.z + hb.x0 * fr.th) * k, (fr.z + hb.x1 * fr.th) * k)
 	for _, i in ipairs(c.side) do
 		local st = c.veh.stations[i]
-		local sx = cx + st.x * s
-		local wy = wcy - fr.u[i] * k
-		local top = hb - (fr.z + st.x * fr.th + st.y * fr.ph) * k
-		springCol(fr.comp[i], E, 1.6 * r)
-		coil(sx, top, sx, wy, mmax(3, r * s * 0.3), 6)
-		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 255)
-		ringLine(sx, wy, r * s, 28)
-		ringLine(sx, wy, r * s - 1, 28)
-		for q = 0, 2 do
-			local a = -spin + q * 2.094
-			surface.DrawLine(sx, wy, sx + mcos(a) * r * s * 0.8, wy + msin(a) * r * s * 0.8)
-		end
-		surface.SetDrawColor(BLUE.r, BLUE.g, BLUE.b, 255)
-		ringLine(sx, wy, mmax(2, r * s * 0.18), 10)
+		local R = st.r * VS
+		local sx, sy = pos(st.x, st.z)
+		local wy = sy - fr.u[i] * k
+		local ax, ay = pos(st.x, st.z + 1.3 * st.r)
+		ay = ay - (fr.z + st.x * fr.th + st.y * fr.ph) * k
+		wheelSide(sx, wy, R, fr.dist / st.r)
+		strut(sx, wy, ax, ay, fr.comp[i], E, 1.3 * st.r, R * 0.3)
 	end
 end
 
--- Rear view (right side on the right): hull, springs and tyres seen from behind.
+-- Rear view (right side on the right): hull, tyres seen from behind, struts.
 local function drawRear(c, fr, E, X, Y, W, H)
-	local r = c.r
-	local s = mmin(W * 0.7 / ((c.y1 - c.y0) + 1.6 * r), H * 0.6 / (3.5 * r))
-	local cx = X + W / 2 - (c.y0 + c.y1) / 2 * s
-	local gy = Y + H - 16
-	local wcy = gy - r * s
-	local hb = wcy - 1.6 * r * s
-	local k = s * E
+	fitView(c, X, Y, W, H, c.ay0, c.ay1)
+	setTip(fr, c.right) -- a hard left turn can roll it over the right-hand wheels
+	local k = VS * E
+	local _, gy = pos(0, VG)
 	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 210)
 	surface.DrawRect(X + 4, gy, W - 8, 2)
-	local hh = 0.9 * r * s
-	local ay, by = c.y0 - 0.5 * r, c.y1 + 0.5 * r
-	hullShape(cx + ay * s, hb, cx + by * s, hb, hh, 0, 50)
-	hullShape(cx + ay * s, hb - (fr.z + ay * fr.ph) * k, cx + by * s, hb - (fr.z + by * fr.ph) * k, hh, 50, 240)
-	local tw = mmax(6, 0.6 * r * s)
+	local hb = c.hull
+	hullView(hb.y0, hb.y1, hb.z0, hb.z1, (fr.z + hb.y0 * fr.ph) * k, (fr.z + hb.y1 * fr.ph) * k)
 	for _, i in ipairs(c.rear) do
 		local st = c.veh.stations[i]
-		local sx = cx + st.y * s
-		local top = hb - (fr.z + st.x * fr.th + st.y * fr.ph) * k
-		springCol(fr.comp[i], E, 1.6 * r)
-		coil(sx, top, sx, wcy, mmax(3, r * s * 0.3), 6)
-		draw.RoundedBox(4, sx - tw / 2, wcy - r * s, tw, 2 * r * s, MENU_BG)
-		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 255)
-		surface.DrawOutlinedRect(sx - tw / 2, wcy - r * s, tw, 2 * r * s, 2)
-		-- tread lines roll past
-		local step = mmax(4, r * s * 0.4)
-		local off = (fr.dist * s) % step
+		local R = st.r * VS
+		local tw = mmax(6, 0.6 * R)
+		local sx, sy = pos(st.y, st.z)
+		boxT(sx - tw / 2, sy - R, sx + tw / 2, sy - R, sx + tw / 2, sy + R, sx - tw / 2, sy + R, MENU_BG, 255, true)
+		local step = mmax(4, R * 0.4)
 		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 110)
-		for ty = wcy - r * s + off, wcy + r * s - 2, step do surface.DrawRect(sx - tw / 2 + 3, ty, tw - 6, 1) end
+		for ty = sy - R + (fr.dist * VS) % step, sy + R - 2, step do lineT(sx - tw / 2 + 3, ty, sx + tw / 2 - 3, ty) end
+		-- seen from behind the spring stands on the tyre's top, so it never covers the tyre
+		local ax, ay = pos(st.y, st.z + 1.6 * st.r)
+		ay = ay - (fr.z + st.x * fr.th + st.y * fr.ph) * k
+		strut(sx, sy - R, ax, ay, fr.comp[i], E, 0.6 * st.r, tw * 0.4)
 	end
 	-- turning left: chevrons point the way the hull is going, its weight swings to the right
 	if fr.a > 0.02 then chevron(X + 14, Y + 40, 10, -1, 255 * fr.a) end
@@ -1151,7 +1231,9 @@ local function paintPreview(self, w, h)
 	surface.DrawOutlinedRect(X, Y, W, H, 1)
 	if sc.kind == "turn" then drawRear(c, fr, sc.exag, X, Y, W, H) else drawSide(c, fr, sc.exag, X, Y, W, H) end
 	local live = sc.active and fr.a > 0.05
-	draw.SimpleText(live and sc.active or sc.idle, "SSHL_MenuNote", X + 8, Y + 6, live and AMBER or MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	local rolling = (fr.tip or 0) > 0.03
+	draw.SimpleText(rolling and "ROLLING OVER" or (live and sc.active or sc.idle), "SSHL_MenuNote", X + 8, Y + 6,
+		rolling and RED or (live and AMBER or MENU_TXT), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 	draw.SimpleText(("MOTION x%d"):format(sc.exag), "SSHL_MenuNote", X + W - 8, Y + 6, MENU_TXT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 	if not still then
 		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 160)
@@ -1166,6 +1248,7 @@ local function paintPreview(self, w, h)
 		{ "SETTLES", ("%.1f s"):format(m.settle), wd.bounce, sc.kind == "bump" },
 		{ "LEAN", tips and "--" or ("%.1f\194\176"):format(m.lean), wd.lean, sc.kind == "turn" },
 		{ "DIVE", tips and "--" or ("%.1f\194\176"):format(m.dive), wd.dive, sc.kind == "brake" },
+		{ "TIPS AT", ("%.1f g"):format(m.tip), wd.tip, sc.kind ~= "bump" and m.tip < 1 },
 	}
 	local ry = Y + H + 6
 	for _, row in ipairs(rows) do
@@ -1173,7 +1256,7 @@ local function paintPreview(self, w, h)
 		draw.RoundedBox(4, 6, ry, w - 12, ROW_H - 3, on and MENU_ON or MENU_BG)
 		if on then surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 255) surface.DrawRect(6, ry + 4, 3, ROW_H - 11) end
 		local cy = ry + (ROW_H - 3) / 2
-		local bad = row[3] == "TIPS OVER"
+		local bad = row[3] == "TIPS OVER" or row[3] == "TOPPLES" or row[3] == "RISKY"
 		draw.SimpleText(row[1], "SSHL_MenuSub", 16, cy, MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 		draw.SimpleText(row[2], "SSHL_MenuSub", 112, cy, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) -- own column: never touches the word
 		draw.SimpleText(row[3], "SSHL_MenuSub", w - 14, cy, bad and RED or AMBER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)

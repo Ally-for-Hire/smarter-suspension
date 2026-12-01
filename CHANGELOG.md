@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- Tip-over check for any wheel layout: the plan works out how hard a sideways or end-over-end push must be to roll
+  the whole vehicle over its wheels, from the real wheel sizes and heights and the suspension's lean. The HUD warns
+  below 1 g and the menu shows TIPS AT with STABLE, RISKY or TOPPLES.
+- The motion preview draws the real hull box and wheel sizes and heights (big wheels, wheels above the weight, hulls
+  slung between the wheels), and the TURN and BRAKE scenes show the vehicle rolling over when it would.
+- README: a "weird wheels" animation.
+
 ## 1.1.0
 
 - Motion preview in the tool menu: your selected vehicle (or an example tank) drives over a bump, through a hard turn

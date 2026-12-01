@@ -220,6 +220,21 @@ local function runAll(FX, label)
 		for _ = 1, 50 do T = T + 0.1 prev.Paint(prev, 330, FX.PREVIEW_H) end
 		assert(FX.motion.scene == before, label .. ": still pictures do not cycle")
 		convars.reduce_motion = 0
+		-- weird wheels: four radius-40 wheels only 30 apart under a high hull; it must say so and draw the roll-over
+		local weird = plan({ station(1, Vector(-60, -15, 0)), station(2, Vector(60, -15, 0)), station(3, Vector(-60, 15, 0)),
+			station(4, Vector(60, 15, 0)) })
+		for _, st in ipairs(weird.stations) do st.r = 40 end
+		weird.comL = Vector(0, 0, 40)
+		FX.SetView(weird)
+		T = T + 1
+		local cw = FX.MotionData()
+		assert(cw.real and cw.metrics.tip < 0.5 and cw.words.tip == "TOPPLES", label .. ": weird wheels topple")
+		local rolled = 0
+		for _, fr in ipairs(cw.frames[2]) do rolled = math.max(rolled, fr.tip) end
+		assert(rolled > 0.5, label .. ": the turn scene rolls it over")
+		FX.motion.scene, FX.motion.pinned, FX.motion.t0 = 2, true, T
+		for _ = 1, 240 do T = T + 0.016 prev.Paint(prev, 330, FX.PREVIEW_H) end
+		FX.motion.pinned = false
 		FX.SetView({ wheels = {}, base = 0 })
 		convars.override_constant = 50 -- far too soft: the hull tips, the readout says so
 		T = T + 1

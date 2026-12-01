@@ -284,7 +284,7 @@ def columns(st, axis, pick):
 
 def motion_cases(*cases):
     """Runs the tool's motion model through LuaJIT; one dict per (bounce frequency, damping ratio)."""
-    args = ["%g:%g" % cs for cs in cases]
+    args = [cs if isinstance(cs, str) else "%g:%g" % cs for cs in cases]
     out = subprocess.run(["luajit", "tools/motion_dump.lua"] + args, cwd=ROOT, capture_output=True, text=True, check=True)
     data = json.loads(out.stdout)
     for case in data:
@@ -292,6 +292,14 @@ def motion_cases(*cases):
         st = g["stations"]
         g["side"] = columns(st, "x", lambda a, b: a["y"] > b["y"])  # near (right) side
         g["rear"] = columns(st, "y", lambda a, b: a["x"] < b["x"])  # rearmost wheel per side
+        hb = g["hull"]
+        g["ground"] = min(q["z"] - q["r"] for q in st)
+        g["top"] = max([hb["z1"]] + [q["z"] + 1.6 * q["r"] for q in st]) + 12
+        g["ax0"] = min([hb["x0"]] + [q["x"] - q["r"] for q in st])
+        g["ax1"] = max([hb["x1"]] + [q["x"] + q["r"] for q in st])
+        g["ay0"] = min([hb["y0"]] + [q["y"] - 0.35 * q["r"] for q in st])
+        g["ay1"] = max([hb["y1"]] + [q["y"] + 0.35 * q["r"] for q in st])
+        g["front"], g["right"] = g["x1"], g["y1"]
         for kind, sc in case["scenes"].items():
             dist = 0.0
             for fr in sc["frames"]:
@@ -325,88 +333,116 @@ def coil(c, ax, ay, bx, by, wd, turns, col, width):
     c.line(pts, col, width, glow=True)
 
 
-def hull(c, ax, ay, bx, by, hh, lw, ghost=False):
-    pts = [(ax, ay - hh), (bx, by - hh), (bx, by), (ax, ay)]
-    if ghost:
-        c.poly(pts, AMBER_DARK, lw * 0.7)
-        return
-    c.poly(pts, AMBER, lw, fill=(44, 35, 11))
-    n = 9
-    for i in range(1, n):  # armour panel seams
-        u = i / n
-        x, y = ax + (bx - ax) * u, ay + (by - ay) * u
-        c.line([(x, y - hh + 4), (x, y - 4)], AMBER_DARK, lw * 0.5)
-
-
 def chevrons(c, x, y, sz, sgn, col, lw):
     for k in range(2):
         ox = x + k * sz * 0.9 * sgn
         c.line([(ox - sz * 0.6 * sgn, y - sz * 0.6), (ox, y), (ox - sz * 0.6 * sgn, y + sz * 0.6)], col, lw, glow=True)
 
 
+class View:
+    """Real proportions (hull box, wheel sizes and heights from the model); only motion is enlarged. pos() maps a
+    position across the view and a height from the weight to the screen; T() turns the picture about the wheel line
+    when the vehicle rolls over (same as cl_fx.lua)."""
+
+    def __init__(self, g, X, Y, W, H, a0, a1, pivot, tip):
+        self.ground = g["ground"]
+        self.s = min(W * 0.84 / max(1, a1 - a0), (H - 44) / max(1, g["top"] - self.ground))
+        self.cx = X + W / 2 - (a0 + a1) / 2 * self.s
+        self.gy = Y + H - 16
+        self.px, self.py = self.pos(pivot, self.ground)
+        psi = min(tip, 1.0)
+        self.c, self.sn = math.cos(psi), math.sin(psi)
+
+    def pos(self, a, z):
+        return self.cx + a * self.s, self.gy - (z - self.ground) * self.s
+
+    def T(self, x, y):
+        dx, dy = x - self.px, y - self.py
+        return self.px + dx * self.c - dy * self.sn, self.py + dx * self.sn + dy * self.c
+
+
+def hull_view(c, v, a0, a1, z0, z1, d0, d1, lw):
+    lx, ty = v.pos(a0, z1)
+    rx, by = v.pos(a1, z0)
+    c.poly([(lx, ty), (rx, ty), (rx, by), (lx, by)], AMBER_DARK, lw * 0.7)
+    pts = [v.T(lx, ty - d0), v.T(rx, ty - d1), v.T(rx, by - d1), v.T(lx, by - d0)]
+    c.poly(pts, AMBER, lw, fill=(44, 35, 11))
+    n = 9
+    for i in range(1, n):  # armour panel seams
+        u = i / n
+        top = (pts[0][0] + (pts[1][0] - pts[0][0]) * u, pts[0][1] + (pts[1][1] - pts[0][1]) * u)
+        bot = (pts[3][0] + (pts[2][0] - pts[3][0]) * u, pts[3][1] + (pts[2][1] - pts[3][1]) * u)
+        c.line([(top[0] + (bot[0] - top[0]) * 0.12, top[1] + (bot[1] - top[1]) * 0.12),
+                (top[0] + (bot[0] - top[0]) * 0.88, top[1] + (bot[1] - top[1]) * 0.88)], AMBER_DARK, lw * 0.5)
+
+
+def strut(c, v, hx, hy, ax, ay, comp, E, rest, wd, lw):
+    a, b = v.T(hx, hy)
+    p, q = v.T(ax, ay)
+    coil(c, a, b, p, q, max(3, wd), 6, mix(AMBER, RED, comp * E / rest * 1.6), lw)
+
+
 def draw_side(c, case, kind, fr, E, X, Y, W, H, lw=2.0):
     g, sc, st = case["geom"], case["scenes"][kind], case["geom"]["stations"]
-    r = g["r"]
-    s = min(W * 0.8 / ((g["x1"] - g["x0"]) + 2.4 * r), H * 0.6 / (3.5 * r))
-    cx = X + W / 2 - (g["x0"] + g["x1"]) / 2 * s
-    gy = Y + H - 18
-    wcy, k = gy - r * s, s * E
-    hb, hh = wcy - 1.6 * r * s, 0.9 * r * s
+    v = View(g, X, Y, W, H, g["ax0"], g["ax1"], g["front"], fr["tip"])
+    k = v.s * E
+    gy = v.gy
     road = []
     for i in range(121):
         sx = X + 4 + (W - 8) * i / 120
-        u = bump_at((sx - cx) / s - fr["bx"], sc["bump"], sc["bumpLen"]) if "bx" in fr else 0.0
+        u = bump_at((sx - v.cx) / v.s - fr["bx"], sc["bump"], sc["bumpLen"]) if "bx" in fr else 0.0
         road.append((sx, gy - u * k))
     c.line(road, AMBER, lw, glow=True)
-    hx = X + 12 - (fr["dist"] * s) % 16
+    hx = X + 12 - (fr["dist"] * v.s) % 16
     while hx < X + W - 6:
         if hx > X + 8:
             c.line([(hx, gy + 5), (hx - 5, gy + 11)], AMBER_DARK, lw * 0.6)
         hx += 16
-    ax, bx = g["x0"] - 0.7 * r, g["x1"] + 0.7 * r
-    hull(c, cx + ax * s, hb, cx + bx * s, hb, hh, lw, ghost=True)
-    hull(c, cx + ax * s, hb - (fr["z"] + ax * fr["th"]) * k, cx + bx * s, hb - (fr["z"] + bx * fr["th"]) * k, hh, lw)
-    spin = fr["dist"] / r
-    R = r * s
+    hb = g["hull"]
+    hull_view(c, v, hb["x0"], hb["x1"], hb["z0"], hb["z1"], (fr["z"] + hb["x0"] * fr["th"]) * k,
+              (fr["z"] + hb["x1"] * fr["th"]) * k, lw)
     for i in g["side"]:
         p = st[i]
-        sx = cx + p["x"] * s
-        wy = wcy - fr["u"][i] * k
-        top = hb - (fr["z"] + p["x"] * fr["th"] + p["y"] * fr["ph"]) * k
-        coil(c, sx, top, sx, wy, max(3, R * 0.3), 6, mix(AMBER, RED, fr["comp"][i] * E / (1.6 * r) * 1.6), lw)
-        c.circle(sx, wy, R, AMBER, lw * 1.4, fill=BOX, glow=True)
-        c.circle(sx, wy, R * 0.74, AMBER_DIM, lw * 0.6)
+        R = p["r"] * v.s
+        sx, sy = v.pos(p["x"], p["z"])
+        wy = sy - fr["u"][i] * k
+        ax, ay = v.pos(p["x"], p["z"] + 1.3 * p["r"])
+        ay -= (fr["z"] + p["x"] * fr["th"] + p["y"] * fr["ph"]) * k
+        x, y = v.T(sx, wy)
+        c.circle(x, y, R, AMBER, lw * 1.4, fill=BOX, glow=True)
+        c.circle(x, y, R * 0.74, AMBER_DIM, lw * 0.6)
+        spin = fr["dist"] / p["r"]
         for q in range(3):
             a = -spin + q * 2.094
-            c.line([(sx, wy), (sx + math.cos(a) * R * 0.7, wy + math.sin(a) * R * 0.7)], AMBER, lw)
-        c.circle(sx, wy, max(2, R * 0.2), BLUE, lw)
+            c.line([(x, y), (x + math.cos(a) * R * 0.7, y + math.sin(a) * R * 0.7)], AMBER, lw)
+        c.circle(x, y, max(2, R * 0.2), BLUE, lw)
+        strut(c, v, sx, wy, ax, ay, fr["comp"][i], E, 1.3 * p["r"], R * 0.3, lw)
 
 
 def draw_rear(c, case, fr, E, X, Y, W, H, lw=2.0):
     g, st = case["geom"], case["geom"]["stations"]
-    r = g["r"]
-    s = min(W * 0.7 / ((g["y1"] - g["y0"]) + 1.6 * r), H * 0.6 / (3.5 * r))
-    cx = X + W / 2 - (g["y0"] + g["y1"]) / 2 * s
-    gy = Y + H - 18
-    wcy, k = gy - r * s, s * E
-    hb, hh = wcy - 1.6 * r * s, 0.9 * r * s
-    c.line([(X + 4, gy), (X + W - 4, gy)], AMBER, lw, glow=True)
-    ay, by = g["y0"] - 0.5 * r, g["y1"] + 0.5 * r
-    hull(c, cx + ay * s, hb, cx + by * s, hb, hh, lw, ghost=True)
-    hull(c, cx + ay * s, hb - (fr["z"] + ay * fr["ph"]) * k, cx + by * s, hb - (fr["z"] + by * fr["ph"]) * k, hh, lw)
-    tw, R = max(6, 0.6 * r * s), r * s
+    v = View(g, X, Y, W, H, g["ay0"], g["ay1"], g["right"], fr["tip"])
+    k = v.s * E
+    c.line([(X + 4, v.gy), (X + W - 4, v.gy)], AMBER, lw, glow=True)
+    hb = g["hull"]
+    hull_view(c, v, hb["y0"], hb["y1"], hb["z0"], hb["z1"], (fr["z"] + hb["y0"] * fr["ph"]) * k,
+              (fr["z"] + hb["y1"] * fr["ph"]) * k, lw)
     for i in g["rear"]:
         p = st[i]
-        sx = cx + p["y"] * s
-        top = hb - (fr["z"] + p["x"] * fr["th"] + p["y"] * fr["ph"]) * k
-        coil(c, sx, top, sx, wcy, max(3, R * 0.3), 6, mix(AMBER, RED, fr["comp"][i] * E / (1.6 * r) * 1.6), lw)
-        c.box(sx - tw / 2, wcy - R, sx + tw / 2, wcy + R, r=4, outline=AMBER, width=lw * 1.2, fill=BOX)
+        R = p["r"] * v.s
+        tw = max(6, 0.6 * R)
+        sx, sy = v.pos(p["y"], p["z"])
+        corners = [v.T(sx - tw / 2, sy - R), v.T(sx + tw / 2, sy - R), v.T(sx + tw / 2, sy + R), v.T(sx - tw / 2, sy + R)]
+        c.poly(corners, AMBER, lw * 1.2, fill=BOX)
         step = max(4, R * 0.4)
-        ty = wcy - R + (fr["dist"] * s) % step
-        while ty < wcy + R - 3:
-            if ty > wcy - R + 3:
-                c.line([(sx - tw / 2 + 4, ty), (sx + tw / 2 - 4, ty)], AMBER_DIM, lw * 0.5)
+        ty = sy - R + (fr["dist"] * v.s) % step
+        while ty < sy + R - 3:
+            if ty > sy - R + 3:
+                c.line([v.T(sx - tw / 2 + 4, ty), v.T(sx + tw / 2 - 4, ty)], AMBER_DIM, lw * 0.5)
             ty += step
+        ax, ay = v.pos(p["y"], p["z"] + 1.6 * p["r"])  # seen from behind the spring stands on the tyre's top
+        ay -= (fr["z"] + p["x"] * fr["th"] + p["y"] * fr["ph"]) * k
+        strut(c, v, sx, sy - R, ax, ay, fr["comp"][i], E, 0.6 * p["r"], tw * 0.4, lw)
     if fr["a"] > 0.02:  # turning left: the hull goes left, its weight swings right
         chevrons(c, X + 22, Y + 46, 11, -1, mix(BOX, AMBER, fr["a"]), lw)
 
@@ -419,7 +455,9 @@ def draw_scene(c, case, si, fr, X, Y, W, H, lw=2.0, caption=16):
     else:
         draw_side(c, case, kind, fr, E, X, Y, W, H, lw)
     live = active and fr["a"] > 0.05
-    c.text((X + 10, Y + 8), active if live else idle, caption, AMBER if live else MENU_TXT, glow=live)
+    rolling = fr["tip"] > 0.03
+    c.text((X + 10, Y + 8), "ROLLING OVER" if rolling else (active if live else idle), caption,
+           RED if rolling else (AMBER if live else MENU_TXT), glow=live or rolling)
     c.text((X + W - 10, Y + 8), "MOTION x%d" % E, caption, MENU_TXT, anchor="ra")
 
 
@@ -429,7 +467,8 @@ def readout(case, si):
     return [("SPRINGS", "%.1f Hz" % m["freq"], w["freq"], True),
             ("SETTLES", "%.1f s" % m["settle"], w["bounce"], si == 0),
             ("LEAN", "--" if tips else "%.1f°" % m["lean"], w["lean"], si == 1),
-            ("DIVE", "--" if tips else "%.1f°" % m["dive"], w["dive"], si == 2)]
+            ("DIVE", "--" if tips else "%.1f°" % m["dive"], w["dive"], si == 2),
+            ("TIPS AT", "%.1f g" % m["tip"], w["tip"], si != 0 and m["tip"] < 1)]
 
 
 def draw_rows(c, case, si, X, Y, W, row=28, size=18):
@@ -440,7 +479,7 @@ def draw_rows(c, case, si, X, Y, W, row=28, size=18):
         cy = Y + (row - 4) / 2
         c.text((X + 12, cy), label, size, MENU_TXT, anchor="lm")
         c.text((X + 112, cy), num, size, AMBER, anchor="lm")
-        c.text((X + W - 10, cy), word, size, RED if word == "TIPS OVER" else AMBER, anchor="rm")
+        c.text((X + W - 10, cy), word, size, RED if word in ("TIPS OVER", "TOPPLES", "RISKY") else AMBER, anchor="rm")
         Y += row
 
 
@@ -468,12 +507,14 @@ def save_gif(frames, durations, path, colors=128):
     print("wrote", os.path.relpath(path, ROOT), frames[0].size, len(frames), "frames,", os.path.getsize(path) // 1024, "KB")
 
 
-def preview_gif(fonts, path, case):
-    """The tool menu's motion preview, as players see it while tuning."""
+def preview_gif(fonts, path, case, only=None, foot="EXAMPLE TANK. SELECT WHEELS TO SEE YOURS", hold=0.6):
+    """The tool menu's motion preview, as players see it while tuning (only = one scene index, held)."""
     W, TAB, ANIM, ROW, FOOT = 440, 36, 200, 30, 34
-    H = TAB + 8 + ANIM + 10 + 4 * ROW + FOOT
+    H = TAB + 8 + ANIM + 10 + 5 * ROW + FOOT
     frames, durs = [], []
-    for si, fi, ms in timeline(case, 2):
+    for si, fi, ms in timeline(case, 2, hold):
+        if only is not None and si != only:
+            continue
         c = Canvas(W, H, fonts, ss=2)
         c.box(0, 0, W - 1, H - 1, r=8, outline=AMBER_DIM, width=1, fill=MENU_BG)
         tw = (W - 16) / 3
@@ -485,7 +526,7 @@ def preview_gif(fonts, path, case):
         fr = case["scenes"][SCENES[si][0]]["frames"][fi]
         draw_scene(c, case, si, fr, 8, TAB + 8, W - 16, ANIM, lw=1.6)
         draw_rows(c, case, si, 8, TAB + 8 + ANIM + 10, W - 16, ROW)
-        c.text((W / 2, H - FOOT / 2 - 2), "EXAMPLE TANK. SELECT WHEELS TO SEE YOURS", 15, MENU_TXT, anchor="mm")
+        c.text((W / 2, H - FOOT / 2 - 2), foot, 15, MENU_TXT, anchor="mm")
         frames.append(c.render(bloom=0.16))
         durs.append(ms)
     save_gif(frames, durs, path)
@@ -493,7 +534,7 @@ def preview_gif(fonts, path, case):
 
 def compare_gif(fonts, path, cases, names):
     """The same tank on three settings, side by side."""
-    W, H, colw, gap = 1280, 500, 400, 20
+    W, H, colw, gap = 1280, 530, 400, 20
     x0 = (W - 3 * colw - 2 * gap) / 2
     frames, durs = [], []
     for si, fi, ms in timeline(cases[0], 3, hold=0.8):
@@ -546,10 +587,12 @@ def main():
     steps(a.fonts, os.path.join(img, "steps.png"))
     install(a.fonts, os.path.join(img, "install.png"))
     physics(a.fonts, os.path.join(img, "physics.png"))
-    soft, medium, firm = motion_cases((1.0, 0.25), (1.5, 0.7), (2.5, 0.7))
+    soft, medium, firm, weird = motion_cases((1.0, 0.25), (1.5, 0.7), (2.5, 0.7), "weird")
     banner_gif(a.fonts, os.path.join(img, "banner.gif"), medium)
     preview_gif(a.fonts, os.path.join(img, "motion-preview.gif"), medium)
     compare_gif(a.fonts, os.path.join(img, "compare.gif"), [soft, medium, firm], ["SOFT", "DEFAULT", "FIRM"])
+    preview_gif(a.fonts, os.path.join(img, "weird-wheels.gif"), weird, only=1,
+                foot="BIG WHEELS, CLOSE TOGETHER, WEIGHT UP HIGH", hold=1.2)
 
 
 if __name__ == "__main__":

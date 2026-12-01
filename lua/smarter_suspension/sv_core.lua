@@ -10,6 +10,7 @@
 local SS = SmarterSuspension or {}
 SmarterSuspension = SS
 local SSMath = include("smarter_suspension/math.lua")
+local SSMotion = include("smarter_suspension/motion.lua")
 SS.Math = SSMath
 
 local IsValid, Vector, Angle = IsValid, Vector, Angle
@@ -291,6 +292,23 @@ function SS.Plan(base, wheels, cfg)
 		plan.warnings[#plan.warnings + 1] = ("Wheels outweigh their share of hull (%.1f:1): steady, but bumps shove the hull."):format(ratio)
 	elseif ratio > 5 then
 		plan.warnings[#plan.warnings + 1] = ("Wheels are very light for this hull (%.1f:1): may chatter or bounce."):format(ratio)
+	end
+
+	-- Whole-vehicle tip-over from the real geometry (any wheel size or placement): how hard a sideways or fore-aft push
+	-- must be to roll it over its outer wheels. Wheels grip at about 1 g, so below that a hard turn or a jolt can flip it.
+	local veh = { mass = mass, wheelMass = wheelMassSum, stations = {}, h = 0 }
+	for i, st in ipairs(plan.stations) do
+		local z = (centersL[i] - comL):Dot(up)
+		veh.h = veh.h - z / #list
+		veh.stations[i] = { x = xs[i], y = ys[i], z = z, r = st.radius, k = st.constant, c = st.damping, m = st.massShare }
+	end
+	local tip = SSMotion.tipping(veh)
+	plan.tipLat, plan.tipLong = tip.lat, tip.long
+	local worst = math_min(tip.lat, tip.long)
+	if worst < 1 then
+		local sideways = tip.lat <= tip.long
+		plan.warnings[#plan.warnings + 1] = ("Can flip %s at %.1f g: the weight sits %.0f above the ground, the wheels reach only %.0f %s. Wider-set wheels or lower weight fix it; springs barely help."):format(
+			sideways and "sideways" or "end over end", worst, tip.H, sideways and tip.side or tip.ends, sideways and "to each side" or "fore and aft")
 	end
 	return plan
 end
