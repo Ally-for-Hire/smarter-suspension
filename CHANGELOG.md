@@ -2,6 +2,12 @@
 
 ## 1.4.0
 
+- **Fixed: building again over an existing suspension left it partly seized.** The new constraints were made while
+  the old ones were still being deleted (GMod deletes them only at the end of the tick), and came out stuck: wheels
+  that would not spin or travel on their springs, and a tank that drove noticeably slower (216 u/s instead of 298 in
+  the native test). A rebuild now takes the old suspension off, waits until it is really gone, then builds; the
+  "Suspension built" message comes a moment later. Suspensions built since 1.0 by deploying more than once on the
+  same wheels: deploy once more with this version (or Remove and deploy).
 - **Wheels setting, in both menus:** Tank (each wheel spins on its own, as before), Tank with each side linked, or Car.
   - **Linked:** each wheel also gets a ball socket to a hub wheel on its side, every rotation locked and movement free,
     so the side spins as one like a track while each wheel keeps its own spring. The hub is the middle wheel on a side

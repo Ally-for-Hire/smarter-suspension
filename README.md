@@ -293,9 +293,11 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 - `luajit tests/test_stool_panel.lua` checks both menus (simple and advanced) and the switch between them.
 - `luajit tests/test_plan_simple.lua` runs the server plan in both modes on stand-in entities.
 - `selftest/zz_ss_selftest` holds physics self-tests for a dedicated server. They only run when the server's
-  `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt`, `run_pivot.txt` or `run_steer.txt`),
-  so the folder is safe to leave installed. `run_steer.txt` (content `1`, `2` or `3`) measures how far a tracked rig
-  keeps turning after the steering is released, across bias, firmness, weight position and the simple menu.
+  `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt`, `run_pivot.txt`, `run_steer.txt` or
+  `run_wheels.txt`), so the folder is safe to leave installed. `run_steer.txt` (content `1`, `2` or `3`) measures how
+  far a tracked rig keeps turning after the steering is released, across bias, firmness, weight position and the
+  simple menu. `run_wheels.txt` checks the Wheels choices (linked sides spin together and drive from the hub, car
+  wheels keep the builder's own constraints) and live rebuilds.
 - `python tools/make_art.py` redraws every image and animation in `docs/images` (needs Pillow, Trebuchet MS and
   LuaJIT; the animations run the tool's own `motion.lua`).
 - [`DESIGN.md`](DESIGN.md) lists the visual rules.

@@ -31,7 +31,7 @@ Angle = function() return {} end
 local noop = setmetatable({}, { __call = function(self) return self end, __index = function(self) return self end })
 setmetatable(_G, { __index = function() return noop end })
 SERVER, CLIENT = true, false
-IsValid = function(x) return x ~= nil and x ~= false and x ~= noop end
+IsValid = function(x) return x ~= nil and x ~= false and x ~= noop and not (type(x) == "table" and rawget(x, "removed")) end
 include = function(p) return dofile("lua/" .. p) end
 physenv = { GetGravity = function() return Vector(0, 0, -600) end }
 engine = { TickInterval = function() return 1 / 66 end }
@@ -158,7 +158,6 @@ local function mk(t, e1, e2, extra)
 	e2.Constraints[#e2.Constraints + 1] = c
 	return c
 end
-IsValid = function(x) return x ~= nil and x ~= false and x ~= noop and not (type(x) == "table" and x.removed) end
 constraint = {
 	AdvBallsocket = function(e1, e2, _, _, _, _, _, _, xmin, ymin, zmin, xmax, ymax, zmax, _, _, _, rot, nc)
 		return mk("AdvBallsocket", e1, e2, { xmin = xmin, ymin = ymin, zmin = zmin, xmax = xmax, ymax = ymax, zmax = zmax,
@@ -174,6 +173,9 @@ constraint = {
 	end,
 }
 function V:Angle() return {} end
+local queued = {}
+timer = { Simple = function(_, fn) queued[#queued + 1] = fn end }
+local function tick() local q = queued queued = {} for _, fn in ipairs(q) do fn() end end
 WorldToLocal = function(p, a) return Vector(p), a end
 LocalToWorld = function(p, a) return Vector(p), a end
 function V:Distance(b) return (self - b):Length() end
@@ -202,16 +204,22 @@ ok(count(isLink) == 4 and count(isBearing) == 6, "linked build: 4 wheel links an
 local hubbed = true
 for _, c in pairs(wheels[1].Constraints) do if isLink(c) then hubbed = hubbed and (c.Ent2 == wheels[2]) end end
 ok(hubbed, "front left links to the middle left wheel")
-bp, made = SS.Build(nil, base, wheels, { axles = 2 })
-ok(bp.removed == 28 and count(isLink) == 4, "rebuilding linked replaces, never doubles, the links")
+-- a rebuild removes now and builds on the next tick (new constraints made beside not-yet-deleted ones seize natively)
+local built
+bp, made = SS.Build(nil, base, wheels, { axles = 2 }, function(p, c) built = c end)
+ok(bp.removed == 28 and bp.deferred and #made == 0 and count(isLink) == 0 and not built, "rebuild: old taken off, nothing new yet")
+tick()
+ok(built and #built == 28 and bp.created == 28 and count(isLink) == 4, "rebuild: next tick builds it, links never doubled")
 
 -- car wheels: the builder's own steering socket (yaw free) survives, the bearing goes, a no-collide takes its place
 local steer = constraint.AdvBallsocket(wheels[1], base, 0, 0, 0, 0, 0, 0, -0.001, -35, -0.001, 0.001, 35, 0.001, 0, 0, 0, 1, 0)
 bp, made = SS.Build(nil, base, wheels, { axles = 0 })
+tick()
 ok(not steer.removed, "car rebuild keeps the builder's own steering socket")
 ok(count(isBearing) == 0 and count(isLink) == 4, "car rebuild removes the bearings (links are left alone)")
 ok(count(function(c) return c.Type == "NoCollide" end) == 6, "car: one no-collide per wheel instead of the bearing")
 SS.Build(nil, base, wheels, { axles = 0 })
+tick()
 ok(count(function(c) return c.Type == "NoCollide" end) == 6, "car rebuild does not stack no-collides")
 -- remove takes only the tool's own constraints
 local removedN = SS.Remove(base, wheels)

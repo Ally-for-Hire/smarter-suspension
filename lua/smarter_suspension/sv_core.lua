@@ -465,7 +465,7 @@ end
 
 -- Removes the constraints directly between wheel and base except no-collides. With ownOnly (car wheels) it removes
 -- only what this tool builds (ropes, the spring, its bearing) and keeps the builder's own steering or axle constraints.
-function SS.RemoveLinks(wheel, base, ownOnly)
+function SS.RemoveLinks(wheel, base, ownOnly, gone)
 	local removed = 0
 	local list = {}
 	for _, con in pairs(wheel.Constraints or {}) do list[#list + 1] = con end
@@ -473,6 +473,7 @@ function SS.RemoveLinks(wheel, base, ownOnly)
 		if IsValid(con) and con.Type ~= "NoCollide"
 			and (not ownOnly or con.Type == "Rope" or con.Type == "Elastic" or isBearing(con))
 			and ((con.Ent1 == wheel and con.Ent2 == base) or (con.Ent1 == base and con.Ent2 == wheel)) then
+			if gone then gone[#gone + 1] = con end
 			con:Remove()
 			removed = removed + 1
 		end
@@ -494,22 +495,26 @@ local function bearing(plan, st)
 end
 
 -- Wheel to hub wheel: all rotation locked, movement free. Each wheel keeps its own spring travel but the pair turns
--- as one, so driving the hub drives the whole side. Locked on every axis, so the creation pose does not matter.
+-- as one, so driving the hub drives the whole side (measured natively: selftest ss_wheeltest.lua). Locked on every
+-- axis, so the creation pose does not matter.
 local function link(wheel, hub, nocollide)
-	return constraint.AdvBallsocket(wheel, hub, 0, 0, wheelCenterLocal(wheel), wheelCenterLocal(hub), 0, 0,
+	return constraint.AdvBallsocket(wheel, hub, 0, 0, Vector(0, 0, 0), Vector(0, 0, 0), 0, 0,
 		-0.001, -0.001, -0.001, 0.001, 0.001, 0.001, 0, 0, 0, 1, nocollide and 1 or 0)
 end
 
 -- Removes the wheel-to-wheel links (all-locked, free-movement AdvBallsockets) among these wheels.
-function SS.RemoveWheelLinks(wheels)
-	local set, removed = {}, 0
+function SS.RemoveWheelLinks(wheels, gone)
+	local set, done, removed = {}, {}, 0
 	for _, w in ipairs(wheels) do if IsValid(w) then set[w] = true end end
 	for w in pairs(set) do
 		local list = {}
 		for _, con in pairs(w.Constraints or {}) do list[#list + 1] = con end
 		for _, con in ipairs(list) do
-			if IsValid(con) and isWheelLink(con) and con.Ent1 ~= con.Ent2
+			-- a link sits in both wheels' lists, and a removed entity stays valid until the tick ends: count it once
+			if IsValid(con) and not done[con] and isWheelLink(con) and con.Ent1 ~= con.Ent2
 				and set[con.Ent1] and set[con.Ent2] then
+				done[con] = true
+				if gone then gone[#gone + 1] = con end
 				con:Remove()
 				removed = removed + 1
 			end
@@ -537,19 +542,15 @@ local function spring(plan, st, centerLocal, travelW)
 	end)
 end
 
--- Builds (or rebuilds) the suspension. ply may be nil (self-test). Returns plan, constraints or nil, reason.
-function SS.Build(ply, base, wheels, cfg)
-	local plan, err = SS.Plan(base, wheels, cfg)
-	if not plan then return nil, err end
-	local created, removed = {}, 0
+local function create(ply, plan)
+	local base = plan.base
+	local created = {}
 	local travelW = worldDir(base, plan.travelL):GetNormalized()
 	local armW = worldDir(base, plan.armL):GetNormalized()
 	local rightW = worldDir(base, plan.right):GetNormalized()
 	local function keep(c) if IsValid(c) then created[#created + 1] = c end return c end
-
 	for _, st in ipairs(plan.stations) do
 		local wheel = st.wheel
-		removed = removed + SS.RemoveLinks(wheel, base, plan.axles == 0)
 		local centerLocal = wheelCenterLocal(wheel)
 		local centerW = wheel:GetPhysicsObject():LocalToWorld(centerLocal)
 		local R = plan.armLength
@@ -570,13 +571,9 @@ function SS.Build(ply, base, wheels, cfg)
 		if st.upLimit then keep(rope(base, wheel, centerLocal, centerW - travelW * R, st.upLimit, false)) end
 		if st.droopLimit then keep(rope(base, wheel, centerLocal, centerW + travelW * R, st.droopLimit, false)) end
 	end
-	if plan.links then
-		removed = removed + SS.RemoveWheelLinks(plan.wheels)
-		for _, l in ipairs(plan.links) do
-			keep(link(plan.stations[l[1]].wheel, plan.stations[l[2]].wheel, plan.nocollide))
-		end
+	for _, l in ipairs(plan.links or {}) do
+		keep(link(plan.stations[l[1]].wheel, plan.stations[l[2]].wheel, plan.nocollide))
 	end
-
 	if IsValid(ply) then
 		undo.Create("Smarter Suspension")
 		for _, c in ipairs(created) do
@@ -586,9 +583,45 @@ function SS.Build(ply, base, wheels, cfg)
 		undo.SetPlayer(ply)
 		undo.Finish()
 	end
-	plan.removed = removed
 	plan.created = #created
-	return plan, created
+	return created
+end
+
+-- Builds (or rebuilds) the suspension. ply may be nil (self-test). Returns plan, constraints or nil, reason, and
+-- calls onBuilt(plan, constraints) once the constraints exist.
+-- A rebuild takes the old suspension off first and builds the new one only once the old constraints are really gone.
+-- GMod deletes removed entities at the end of a frame, and new constraints made while the old are still there come
+-- out seized (a bearing that will not spin, a wheel that will not travel, links that pass no drive), however long
+-- after the first build it happens. Measured natively in selftest ss_wheeltest.lua.
+function SS.Build(ply, base, wheels, cfg, onBuilt)
+	local plan, err = SS.Plan(base, wheels, cfg)
+	if not plan then return nil, err end
+	local gone = {}
+	for _, st in ipairs(plan.stations) do SS.RemoveLinks(st.wheel, base, plan.axles == 0, gone) end
+	if plan.links then SS.RemoveWheelLinks(plan.wheels, gone) end
+	plan.removed = #gone
+	local function finish()
+		local created = create(ply, plan)
+		if onBuilt then onBuilt(plan, created) end
+		return created
+	end
+	if #gone == 0 then return plan, finish() end
+	plan.deferred, plan.created = true, 0
+	local tries = 0
+	local function attempt()
+		if not IsValid(base) then return end
+		for _, st in ipairs(plan.stations) do if not IsValid(st.wheel) then return end end
+		for _, c in ipairs(gone) do
+			if IsValid(c) then
+				tries = tries + 1
+				if tries < 100 then timer.Simple(0, attempt) end
+				return
+			end
+		end
+		finish()
+	end
+	timer.Simple(0, attempt)
+	return plan, {}
 end
 
 function SS.Remove(base, wheels)

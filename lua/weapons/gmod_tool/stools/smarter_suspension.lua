@@ -76,19 +76,22 @@ if SERVER then
 			notify(ply, "You do not own every selected prop.", N_ERROR)
 			return false
 		end
-		local plan, result = SmarterSuspension.Build(ply, self.SSBase, self:SSWheels(), self:SSSettings())
+		-- a rebuild finishes on the next tick (see SS.Build), so report from the callback
+		local plan, result = SmarterSuspension.Build(ply, self.SSBase, self:SSWheels(), self:SSSettings(), function(p)
+			if not IsValid(ply) then return end
+			notify(ply, ("Suspension built: %d wheels, %d constraints (%d old wheel links replaced).")
+				:format(#p.stations, p.created, p.removed), N_BUILT)
+			if p.links then
+				notify(ply, "Wheels linked: each side spins with its hub wheel (the middle one, or the rearmost when the side "
+					.. "has an even count). Drive the hub wheels.", N_HINT)
+			end
+			for _, w in ipairs(p.warnings) do notify(ply, w, N_HINT) end
+			self.SSForce = true
+		end)
 		if not plan then
 			notify(ply, result, N_ERROR)
 			return false
 		end
-		notify(ply, ("Suspension built: %d wheels, %d constraints (%d old wheel links replaced).")
-			:format(#plan.stations, plan.created, plan.removed), N_BUILT)
-		if plan.links then
-			notify(ply, "Wheels linked: each side spins with its hub wheel (the middle one, or the rearmost when the side "
-				.. "has an even count). Drive the hub wheels.", N_HINT)
-		end
-		for _, w in ipairs(plan.warnings) do notify(ply, w, N_HINT) end
-		self.SSForce = true
 		return true
 	end
 
