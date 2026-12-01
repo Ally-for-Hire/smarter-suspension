@@ -15,9 +15,6 @@
 baseplate, click the wheels, and deploy. The tool reads the real masses of your contraption and builds a level,
 damped suspension that holds that exact ride height, with the minimum number of constraints.
 
-It looks and sounds like it shipped with Half-Life 2: HEV amber, rounded black HUD boxes, weapon-select slots,
-corner brackets and the stock suit sounds. No custom content, nothing to download for players.
-
 <p align="center">
   <img src="docs/images/ingame-brackets.png" alt="In game: HEV corner brackets on a tank's wheels and baseplate" width="70%"><br>
   <sub>In game: the selected baseplate (BASE) and numbered wheels, framed by their real shape.</sub>
@@ -32,10 +29,6 @@ corner brackets and the stock suit sounds. No custom content, nothing to downloa
   ropes. Rebuilding replaces the old links between that wheel and the baseplate.
 - **Stable by design.** Automatic damping is capped below the point where VPhysics starts to shake light wheels,
   and the HUD tells you when that happens.
-- **Shows, not tells.** Corner brackets on what you selected, a gravity-gun beam per spring, and the rest of a
-  wheel's geometry only when you aim at it. Numbers live in one card beside the crosshair.
-- **AdvDupe2 safe.** Axles and preload survive copying and pasting, rotated pastes included.
-- **Works with ACF.** ACF baseplates are fine as the baseplate.
 
 ## Install
 
