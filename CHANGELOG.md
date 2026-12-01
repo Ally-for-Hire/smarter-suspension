@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
 - **Server setting `smarter_suspension_max_wheels`** (default 24, 0 = no limit): the most wheels one build may take,
   so one click cannot spawn thousands of constraints on a public server.
@@ -9,7 +9,8 @@
   3 ticks (about 45 ms; the worst tick spent 2.4 ms natively), and several players building at once take turns.
   Rebuilding or removing while a build is still running replaces it cleanly; a prop deleted mid-build stops the
   build and takes off what it had made.
-- Steam Workshop release: publishing a GitHub release now also updates the Workshop item.
+- Steam Workshop: publishing a GitHub release also updates the Workshop item once it exists (until then the
+  upload is skipped with a notice).
 
 ## 1.4.0
 

@@ -57,12 +57,17 @@ jobs:
             echo "Creating a new Workshop item"
             echo "id=0" >> "$GITHUB_OUTPUT"
             echo "create=true" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = "release" ]; then
+            # not set up yet: a release must not fail over it, so skip the upload
+            echo "::notice::No Workshop item yet, so this release was not uploaded. Run this workflow by hand with 'create' ticked once (see .github/WORKSHOP.md)."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "::error::No Workshop item yet (.github/workshop_id is missing). Run this workflow by hand with 'create' ticked once."
             exit 1
           fi
 
       - name: Check the Steam login secrets
+        if: steps.item.outputs.skip != 'true'
         env:
           STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
           STEAM_VDF: ${{ secrets.STEAM_VDF }}
@@ -73,6 +78,7 @@ jobs:
           fi
 
       - name: Pack the addon (addon.json + lua, as in the release zip)
+        if: steps.item.outputs.skip != 'true'
         run: |
           stage="$RUNNER_TEMP/stage/smarter_suspension"
           mkdir -p "$stage" "$RUNNER_TEMP/content" "$RUNNER_TEMP/fastgmad"
@@ -86,6 +92,7 @@ jobs:
           ls -l "$RUNNER_TEMP/content"
 
       - name: Install SteamCMD
+        if: steps.item.outputs.skip != 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq lib32gcc-s1 > /dev/null
@@ -95,6 +102,7 @@ jobs:
           "$RUNNER_TEMP/steamcmd/steamcmd.sh" +quit || [ $? -eq 7 ]
 
       - name: Log in to Steam with the saved login
+        if: steps.item.outputs.skip != 'true'
         env:
           STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
           STEAM_VDF: ${{ secrets.STEAM_VDF }}
@@ -113,6 +121,7 @@ jobs:
           fi
 
       - name: Write the Workshop item file
+        if: steps.item.outputs.skip != 'true'
         env:
           ITEM_ID: ${{ steps.item.outputs.id }}
           CREATE: ${{ steps.item.outputs.create }}
@@ -190,6 +199,7 @@ jobs:
 
       - name: Upload to the Workshop
         id: upload
+        if: steps.item.outputs.skip != 'true'
         env:
           STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
           ITEM_ID: ${{ steps.item.outputs.id }}

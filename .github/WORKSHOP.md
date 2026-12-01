@@ -6,6 +6,7 @@
 - **Every published GitHub release** updates the Workshop item. The release notes become the Workshop change note.
 - **Actions > Workshop upload > Run workflow** re-uploads `main` by hand, with an optional change note.
 - Plain pushes do not upload, so README and test commits do not send update notices to subscribers.
+- Until the item exists (step 2 below), a release skips the upload with a notice instead of failing.
 
 ## One-time setup
 
