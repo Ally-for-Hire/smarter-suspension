@@ -30,7 +30,7 @@ if SERVER then
 	util.AddNetworkString("SmarterSuspension_Notify")
 
 	-- Server owners: cap the wheels one build may take (each wheel gets up to 4 constraints). 0 = no cap.
-	local maxWheels = CreateConVar("smarter_suspension_max_wheels", "64", { FCVAR_ARCHIVE, FCVAR_NOTIFY },
+	local maxWheels = CreateConVar("smarter_suspension_max_wheels", "24", { FCVAR_ARCHIVE, FCVAR_NOTIFY },
 		"Smarter Suspension: most wheels one build may take (0 = no limit)", 0, 1024)
 
 	local function notify(ply, text, kind)

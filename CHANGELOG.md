@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Server setting `smarter_suspension_max_wheels`** (default 64, 0 = no limit): the most wheels one build may take,
+- **Server setting `smarter_suspension_max_wheels`** (default 24, 0 = no limit): the most wheels one build may take,
   so one click cannot spawn thousands of constraints on a public server.
 - Steam Workshop release: publishing a GitHub release now also updates the Workshop item.
 

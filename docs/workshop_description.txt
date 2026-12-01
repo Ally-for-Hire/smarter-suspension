@@ -36,7 +36,7 @@ The menu shows a live animation of [i]your[/i] vehicle on [i]your[/i] settings: 
 [*][b]Zero server cost after building.[/b] No entities, no per-tick code; your vehicle is plain constraints.
 [*][b]No content to download.[/b] Lua only, about 140 KB. No dependencies.
 [*][b]Prop protection aware.[/b] Only works on props you own (CPPI), and everything it makes is undoable and counted under your constraints for cleanup.
-[*][b]Server owners:[/b] smarter_suspension_max_wheels (default 64, 0 = no limit) caps the wheels per build.
+[*][b]Server owners:[/b] smarter_suspension_max_wheels (default 24, 0 = no limit) caps the wheels per build.
 [*]Works with any drive system that turns wheels: Wiremod, stock wheels, your own engines.
 [/list]
 

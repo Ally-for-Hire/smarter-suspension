@@ -287,7 +287,7 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 - Lua only (about 140 KB), no content, no dependencies. After building it runs nothing: a suspension is plain stock
   constraints, counted under each player's constraints for cleanup and undo.
 - It only works on props the player owns when a CPPI prop protection addon is installed.
-- `smarter_suspension_max_wheels` (default 64, 0 = no limit) caps the wheels one build may take.
+- `smarter_suspension_max_wheels` (default 24, 0 = no limit) caps the wheels one build may take.
 
 ## Troubleshooting
 

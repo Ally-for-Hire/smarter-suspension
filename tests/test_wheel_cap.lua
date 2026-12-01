@@ -18,7 +18,7 @@ TOOL = { ClientConVar = {} }
 local f = assert(loadfile(arg[1] or "lua/weapons/gmod_tool/stools/smarter_suspension.lua"))
 local ok, err = pcall(f)
 if not ok and not TOOL.LeftClick then error(err) end
-assert(made and made.name == "smarter_suspension_max_wheels" and made.def == "64", "cvar not created")
+assert(made and made.name == "smarter_suspension_max_wheels" and made.def == "24", "cvar not created")
 local t = setmetatable({ GetOwner = function() return {} end }, { __index = TOOL })
 assert(t:LeftClick({ Entity = ent() }) == true)
 assert(t:LeftClick({ Entity = ent() }) == true)
