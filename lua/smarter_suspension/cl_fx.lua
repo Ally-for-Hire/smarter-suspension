@@ -928,10 +928,30 @@ local function vehicleFromView(v)
 	return veh
 end
 
+local function simpleMode() return cvNum("advanced", 0) == 0 end
+
 local function exampleKey()
-	return ("%g|%g|%g|%g|%g|%g"):format(cvNum("frequency", 1.5), cvNum("damping_ratio", 0.7), cvNum("equal_stiffness", 0),
+	if simpleMode() then return ("simple|%g"):format(cvNum("firmness", 50)) end
+	return ("%g|%g|%g|%g|%g|%g"):format(cvNum("frequency", 3), cvNum("damping_ratio", 0.45), cvNum("equal_stiffness", 0),
 		cvNum("bias", 0), cvNum("override_constant", 0), cvNum("override_damping", 0))
 end
+
+-- The example tank on the current settings. Simple mode solves its frequency from Firmness exactly as the server
+-- does for a real vehicle (sv_core.lua SS.Plan), so the preview matches what Build will make.
+local function exampleVehicle()
+	if simpleMode() then
+		local S = Motion.SIMPLE
+		local cfg = { frequency = 1, damping_ratio = S.zeta, mode = SSMath.MODE_FREQUENCY, bias = 0, override_constant = 0,
+			override_damping = 0 }
+		cfg.frequency = Motion.solveFrequency(Motion.example(SSMath.plan, cfg), Motion.targetLean(cvNum("firmness", 50)))
+		return Motion.example(SSMath.plan, cfg)
+	end
+	return Motion.example(SSMath.plan, {
+		frequency = mclamp(cvNum("frequency", 3), 0.1, 10), damping_ratio = cvNum("damping_ratio", 0.45),
+		mode = cvNum("equal_stiffness", 0) ~= 0 and SSMath.MODE_STIFFNESS or SSMath.MODE_FREQUENCY, bias = cvNum("bias", 0),
+		override_constant = cvNum("override_constant", 0), override_damping = cvNum("override_damping", 0) })
+end
+FX.Motion = Motion -- the menu's Firmness description reads the target lean from it
 
 -- One wheel per column for each view: the near (right) side for the side view, the rearmost for the rear view.
 local function columns(veh, axis, pick)
@@ -954,10 +974,7 @@ local function motionData()
 	local key = (real and tostring(v) or exampleKey()) .. "|" .. bump
 	local now = RealTime()
 	if key == cache.key or (cache.key and now - cache.at < 0.12) then return cache end -- rebuild at most ~8 times a second
-	local veh = real and vehicleFromView(v) or Motion.example(SSMath.plan, {
-		frequency = mclamp(cvNum("frequency", 1.5), 0.1, 10), damping_ratio = cvNum("damping_ratio", 0.7),
-		mode = cvNum("equal_stiffness", 0) ~= 0 and SSMath.MODE_STIFFNESS or SSMath.MODE_FREQUENCY, bias = cvNum("bias", 0),
-		override_constant = cvNum("override_constant", 0), override_damping = cvNum("override_damping", 0) })
+	local veh = real and vehicleFromView(v) or exampleVehicle()
 	local c = { key = key, at = now, veh = veh, real = real, bump = bump, frames = {}, peak = {} }
 	c.metrics = Motion.metrics(veh, { bump = bump })
 	c.words = Motion.words(c.metrics)

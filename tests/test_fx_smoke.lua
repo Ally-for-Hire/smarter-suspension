@@ -243,6 +243,18 @@ local function runAll(FX, label)
 		for _, F in ipairs(c.frames) do for _, fr in ipairs(F) do assert(finite(fr.z) and finite(fr.ph), label .. ": tipping stays finite") end end
 		prev.Paint(prev, 330, FX.PREVIEW_H)
 		convars.override_constant = 0
+		-- simple mode: the example tank's springs come from Firmness alone (frequency is ignored), firmer leans less
+		convars.advanced, convars.firmness, convars.frequency = 0, 50, 0.6
+		T = T + 1
+		local s50 = FX.MotionData()
+		assert(math.abs(s50.metrics.lean - FX.Motion.targetLean(50)) < 0.02, label .. ": simple mode hits its lean")
+		assert(s50.metrics.freq > 2.5 and s50.metrics.freq < 3.5, label .. ": firmness 50 is about 3 Hz")
+		convars.firmness = 100
+		T = T + 1
+		local s100 = FX.MotionData()
+		assert(s100.metrics.lean < s50.metrics.lean, label .. ": firmer leans less")
+		prev.Paint(prev, 330, FX.PREVIEW_H)
+		convars.advanced, convars.firmness, convars.frequency = nil, nil, 1.5
 	end
 	-- Geometry sits exactly where Build puts it: spring anchor = centre + travel * spring length,
 	-- arm anchor = centre + (arm * side + right) * R / sqrt 2.

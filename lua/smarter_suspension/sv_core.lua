@@ -18,7 +18,8 @@ local math_cos, math_sin, math_rad, math_max, math_min, math_abs =
 	math.cos, math.sin, math.rad, math.max, math.min, math.abs
 
 SS.Defaults = {
-	frequency = 1.5, damping_ratio = 0.7, mode = 1, bias = 0, rdamping = 1,
+	advanced = 1, firmness = 50, -- callers that pass no mode keep full control; the tool menu starts simple
+	frequency = 3, damping_ratio = 0.45, mode = 1, bias = 0, rdamping = 1,
 	travel_angle = 0, auto_angle = 0, bump_height = 12, ride_offset = 0,
 	arm_length = 1000, spring_length = 100, radius = 0, flip_front = 0, swap_axes = 0, nocollide = 1,
 	up_limit = 0, cap_com = 0, droop_limit = 0,
@@ -143,6 +144,21 @@ local function num(cfg, key)
 	return tonumber(v) or SS.Defaults[key]
 end
 
+-- Simple mode (advanced = 0): only firmness and ride_offset come from the player. Everything else takes the tested
+-- value; the frequency is solved per vehicle in SS.Plan and the spring grows to fit its preload.
+local SIMPLE_FIXED = {
+	damping_ratio = SSMotion.SIMPLE.zeta, mode = 1, bias = 0, rdamping = 1, travel_angle = 0, auto_angle = 0,
+	arm_length = 1000, spring_length = 100, radius = 0, nocollide = 1, up_limit = 0, cap_com = 0, droop_limit = 0,
+	override_constant = 0, override_damping = 0, override_preload = -1,
+}
+function SS.Effective(cfg)
+	if num(cfg, "advanced") ~= 0 then return cfg, false end
+	local out = {}
+	for k, v in pairs(cfg) do out[k] = v end
+	for k, v in pairs(SIMPLE_FIXED) do out[k] = v end
+	return out, true
+end
+
 -- Builds the full plan without touching anything. Returns plan or nil, reason.
 -- Degrees between a wheel's own rolling axis and the axle line (nil if it has no clear axis).
 -- The rolling axis is the principal axis whose moment of inertia stands out from the other two
@@ -167,7 +183,8 @@ local function axisError(wheel, axleW)
 end
 
 function SS.Plan(base, wheels, cfg)
-	cfg = cfg or {}
+	local simple
+	cfg, simple = SS.Effective(cfg or {})
 	if not IsValid(base) or not IsValid(base:GetPhysicsObject()) then return nil, "Select a baseplate (right click)." end
 	if IsValid(base:GetParent()) then return nil, "The baseplate is parented; pick the physical baseplate." end
 	local list, wheelSet = {}, {}
@@ -204,9 +221,22 @@ function SS.Plan(base, wheels, cfg)
 		local d = c - comL
 		xs[i], ys[i] = d:Dot(fwd), d:Dot(right)
 	end
+	local frequency, firmLimited = math_max(0.1, num(cfg, "frequency")), false
+	if simple then
+		-- springs at 1 Hz, then the frequency that gives the chosen hard-turn lean on this vehicle's own geometry
+		local p1 = SSMath.plan({ xs = xs, ys = ys, sprungMass = mass, gravity = gravity, frequency = 1,
+			dampingRatio = num(cfg, "damping_ratio"), mode = 1, bias = 0, travelAngle = 0, rideOffset = 0,
+			overrideConstant = 0, overrideDamping = 0, overridePreload = -1 })
+		local veh1 = { mass = mass, h = 0, stations = {} }
+		for i, s in ipairs(p1.stations) do
+			veh1.stations[i] = { x = xs[i], y = ys[i], z = (centersL[i] - comL):Dot(up), r = radii[i], k = s.constant }
+		end
+		frequency = SSMotion.solveFrequency(veh1, SSMotion.targetLean(num(cfg, "firmness")))
+		firmLimited = frequency >= SSMotion.SIMPLE.fmax - 1e-6 and num(cfg, "firmness") > 0
+	end
 	local result = SSMath.plan({
 		xs = xs, ys = ys, sprungMass = mass, gravity = gravity,
-		frequency = math_max(0.1, num(cfg, "frequency")), dampingRatio = num(cfg, "damping_ratio"),
+		frequency = frequency, dampingRatio = num(cfg, "damping_ratio"),
 		mode = num(cfg, "mode"), bias = num(cfg, "bias"), travelAngle = angle,
 		rideOffset = num(cfg, "ride_offset"),
 		overrideConstant = num(cfg, "override_constant"), overrideDamping = num(cfg, "override_damping"),
@@ -223,7 +253,8 @@ function SS.Plan(base, wheels, cfg)
 	local plan = {
 		base = base, wheels = list, forward = fwd, up = up, right = right, angle = angle,
 		comL = comL, baseComL = baseComL, mass = mass, parts = parts, parented = parented,
-		gravity = gravity, unsupported = result.unsupported, warnings = {}, stations = {},
+		gravity = gravity, unsupported = result.unsupported, warnings = {}, stations = {}, simple = simple,
+		frequency = frequency,
 		travelL = travelL, armL = armL,
 		armLength = math_max(50, num(cfg, "arm_length")),
 		springLength = math_max(10, num(cfg, "spring_length")),
@@ -274,11 +305,17 @@ function SS.Plan(base, wheels, cfg)
 			preload = s.preload, frequency = s.frequency, zeta = s.zeta,
 			upLimit = limit, droopLimit = droop > 0 and droop or nil,
 		}
-		if s.preload > plan.springLength * 0.8 then
+		if simple then
+			-- simple mode never asks for a spring length: it grows to keep the preload under 70% of it
+			plan.springLength = math_max(plan.springLength, math.ceil(s.preload / 0.7))
+		elseif s.preload > plan.springLength * 0.8 then
 			plan.warnings[#plan.warnings + 1] = "Preload is close to the spring length; raise Spring length."
 		end
 	end
 	plan.wheelMass = wheelMassSum
+	if firmLimited then
+		plan.warnings[#plan.warnings + 1] = ("Firmness is at its limit for this build (%g Hz): the weight is high for how far apart the wheels are. Wider-set wheels or a lower hull make it flatter."):format(SSMotion.SIMPLE.fmax)
+	end
 	if capped > 0 then
 		plan.warnings[#plan.warnings + 1] = ("%d damper(s) limited to stay stable on light wheels. Use heavier wheels or a lower damping ratio."):format(capped)
 	end

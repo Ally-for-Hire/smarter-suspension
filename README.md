@@ -151,6 +151,20 @@ sprung centre of mass. Spring `k = m (2 pi f)^2`, damping `c = 2 zeta sqrt(k m)`
 All settings are in the tool menu, under the motion preview (see [See it move](#see-it-move)). Each slider shows what
 its value will do as you drag it. Right click any slider to reset it.
 
+**The menu starts simple: two sliders.**
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Firmness | 50 | Soft soaks up bumps but leans in turns; firm stays flat. 0 leans about 3° in a hard turn, 50 about 0.55°, 100 about 0.2° |
+| Ride height | 0 | Raise (+) or lower (-) the hull from where you built it |
+
+You pick the feel; the tool works out the springs. Firmness sets how far the hull may lean in a hard turn, and the
+bounce frequency that gives that lean is solved from **your** vehicle's weight, height and wheel spread: a low, wide
+tank gets softer springs than a tall, narrow one for the same feel. Firmness 50 gives about 3 Hz on a typical heavy
+tank. Damping is 0.45 (capped on light wheels), wheels travel straight up and down, and the spring is sized to fit.
+
+**Show every setting (advanced)** opens the full menu below. Its values are used only while it is ticked.
+
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Ride** | | |
@@ -178,7 +192,8 @@ its value will do as you drag it. Right click any slider to reset it.
 
 ## Tuning
 
-- **Start with the defaults** (3.0 Hz, 0.45). Heavy tanks feel right between 2.5 and 4 Hz. Below about 2 Hz they
+- **Most builds: drag Firmness and watch LEAN in the preview.** Leans too much: firmer. Crashes over bumps: softer.
+- **Advanced: start from 3.0 Hz, 0.45.** Heavy tanks feel right between 2.5 and 4 Hz. Below about 2 Hz they
   lean hard in turns: each wheel is held on a straight line with its tilt locked, so the hull leans about the
   ground, and the wheel radius adds to the lever.
 - **Tune by watching, not by guessing.** Drag a slider and watch the preview and its four words change.
@@ -190,6 +205,21 @@ its value will do as you drag it. Right click any slider to reset it.
   heavier wheels or a lower damping ratio. Manual damping overrides are not capped.
 - **Pitches nose-up or nose-down at rest with a travel angle:** a known limit, about 0.08 degrees of tilt per degree
   of travel angle. Vertical travel (the default) is level.
+
+## Limits
+
+What the physics allows, whichever menu you use (f = bounce frequency, H = height of the weight above the ground,
+w = half the distance between the outer wheels, r = hull weight per wheel / wheel mass):
+
+- **Firmer springs get less damping.** The anti-shake cap allows a damping ratio of at most about `3.3 / (f x r)`
+  at 66 tick. With 100 kg wheels under 250 kg of hull each, that is 0.43 at 3 Hz but 0.26 at 5 Hz. Heavier wheels
+  raise it.
+- **Too soft falls over on its own springs** below about `sqrt(600 H) / (2 pi w)` Hz: 0.4 Hz for a typical tank,
+  over 1 Hz for a tall build on close-set wheels. The preview says TIPS OVER.
+- **Lean depends on the build, not just on Hz:** about `a H / (4 pi^2 f^2 w^2 - 600 H)` radians in a turn of
+  `a` units/s². That is why Firmness solves the Hz per vehicle. Simple mode stays between 1 and 5 Hz and warns when
+  Firmness cannot go further.
+- **Tipping over is geometry.** How hard a push rolls the whole vehicle is mostly `w / H`; springs barely change it.
 
 ## Dupes
 
@@ -204,7 +234,8 @@ it on paste, rotated pastes included. The stock GMod duplicator does not, so use
 | "wheel(s) roll about an axis ... off the axle line" | The wheel is rotated so it does not roll along the hull. Re-angle it and rebuild |
 | "damper(s) limited to stay stable on light wheels" | See [Tuning](#tuning): heavier wheels or a lower damping ratio |
 | "Centre of mass is outside the wheels" | Some wheels would lift. Move wheels outward or move weight inward |
-| "Preload is close to the spring length" | Raise Spring length in Geometry |
+| "Preload is close to the spring length" | Raise Spring length in Geometry (advanced; the simple menu sizes the spring itself) |
+| "Firmness is at its limit for this build" | The weight is high for how far apart the wheels are. Set the wheels wider or carry weight lower |
 | "Can flip sideways (or end over end) at ... g" | The weight sits high for how far out the wheels reach. Set the wheels wider or carry weight lower; stiffer springs barely help |
 | Hull sits lower than built | Something heavy was added after building. Rebuild (E + right click again) |
 | Wheels shake | Lower the damping ratio, or make the wheels heavier |
@@ -215,6 +246,8 @@ it on paste, rotated pastes included. The stock GMod duplicator does not, so use
 - `luajit tests/test_math.lua` checks the maths (80 checks).
 - `luajit tests/test_motion.lua` checks the motion preview model against closed-form answers.
 - `luajit tests/test_fx_smoke.lua` runs every client draw path against a strict stub of the GMod API.
+- `luajit tests/test_stool_panel.lua` checks both menus (simple and advanced) and the switch between them.
+- `luajit tests/test_plan_simple.lua` runs the server plan in both modes on stand-in entities.
 - `selftest/zz_ss_selftest` holds physics self-tests for a dedicated server. They only run when the server's
   `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt` or `run_pivot.txt`), so the folder
   is safe to leave installed.

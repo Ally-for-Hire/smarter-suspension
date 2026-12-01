@@ -139,5 +139,43 @@ do
 	ok(w.freq == "MEDIUM" and w.lean == "SOME LEAN" and w.dive == "FLAT" and w.bounce == "ONE BOUNCE", "words")
 end
 
+-- 8. Simple mode: Firmness picks a hard-turn lean and the frequency is solved from the vehicle's own geometry.
+do
+	local S = Mo.SIMPLE
+	near(Mo.targetLean(0), S.soft, 1e-9, "firmness 0 = soft lean")
+	near(Mo.targetLean(50), S.mid, 1e-9, "firmness 50 = tuned-by-feel lean")
+	near(Mo.targetLean(100), S.firm, 1e-9, "firmness 100 = firm lean")
+	ok(Mo.targetLean(-20) == S.soft and Mo.targetLean(150) == S.firm, "firmness is clamped")
+	local prev = 1e9
+	for v = 0, 100, 5 do
+		local l = Mo.targetLean(v)
+		ok(l < prev, "firmer always leans less")
+		prev = l
+	end
+	local function car(xs, ys, mass, z, r, f)
+		local p = Ma.plan({ xs = xs, ys = ys, sprungMass = mass, gravity = Mo.G, frequency = f, dampingRatio = S.zeta, mode = 1,
+			bias = 0, travelAngle = 0, rideOffset = 0, overrideConstant = 0, overrideDamping = 0, overridePreload = -1 })
+		local v = { mass = mass, h = -z, radius = r, wheelMass = 0, stations = {} }
+		for i = 1, #xs do v.stations[i] = { x = xs[i], y = ys[i], z = z, r = r, k = p.stations[i].constant, c = p.stations[i].damping, m = p.stations[i].mass } end
+		return v
+	end
+	local function solved(xs, ys, mass, z, r, firm)
+		local f = Mo.solveFrequency(car(xs, ys, mass, z, r, 1), Mo.targetLean(firm))
+		return f, Mo.metrics(car(xs, ys, mass, z, r, f))
+	end
+	-- the user's testbed 5 layout: firmness 50 lands on the 3 Hz they tuned by feel, and on the target lean exactly
+	local tbx, tby = { -71, 4, 79, -71, 4, 79 }, { -53, -53, -53, 53, 53, 53 }
+	local f5, m5 = solved(tbx, tby, 1060, -11, 21, 50)
+	near(f5, 3.0, 0.1, "testbed 5 at firmness 50 is about 3 Hz")
+	near(m5.lean, S.mid, 0.01, "solved lean hits the target")
+	-- same feel, different builds: a low, wide tank needs softer springs than a tall one
+	local fLow = solved({ 80, -80, 80, -80 }, { -70, -70, 70, 70 }, 2000, 0, 15, 50)
+	local fTall = solved({ 60, -60, 60, -60 }, { -40, -40, 40, 40 }, 1000, -20, 30, 50)
+	ok(fLow < f5 and f5 < fTall, ("low wide < testbed 5 < tall: %.2f %.2f %.2f"):format(fLow, f5, fTall))
+	-- the tall, narrow build on big wheels runs into the ceiling; a very wide one into the floor
+	near(solved({ 58, -58, 58, -58 }, { -26, -26, 26, 26 }, 900, -18, 36, 75), S.fmax, 1e-9, "tall narrow build clamps at fmax")
+	near(solved({ 80, -80, 80, -80 }, { -70, -70, 70, 70 }, 2000, 0, 15, 0), S.fmin, 1e-9, "very wide soft build clamps at fmin")
+end
+
 print(("%d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

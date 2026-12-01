@@ -6,6 +6,7 @@ TOOL.Command = nil
 TOOL.ConfigName = ""
 
 TOOL.ClientConVar = {
+	advanced = "0", firmness = "50",
 	frequency = "3", damping_ratio = "0.45", equal_stiffness = "0", bias = "0", rdamping = "1",
 	travel_angle = "0", auto_angle = "0", bump_height = "12", ride_offset = "0",
 	arm_length = "1000", spring_length = "100", radius = "0", flip_front = "0", swap_axes = "0", nocollide = "1",
@@ -16,7 +17,7 @@ TOOL.ClientConVar = {
 
 local MODE = "smarter_suspension"
 local SETTINGS = {
-	"frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
+	"advanced", "firmness", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
 	"ride_offset", "arm_length", "spring_length", "radius", "flip_front", "swap_axes", "nocollide", "up_limit",
 	"cap_com", "droop_limit", "override_constant", "override_damping", "override_preload",
 }
@@ -262,6 +263,15 @@ if CLIENT then
 	-- What each value will do, in a few plain words (shown live under the slider). Keep each under ~34 characters.
 	local function on(name) local cv = GetConVar("smarter_suspension_" .. name) return cv and cv:GetBool() end
 	local SAY = {
+		firmness = function(v)
+			local mo = fx() and fx().Motion
+			local tail = mo and (": leans %.1f\194\176 in hard turns"):format(mo.targetLean(v)) or ""
+			if v < 20 then return "Floaty" .. tail end
+			if v < 40 then return "Soft" .. tail end
+			if v <= 60 then return "Balanced" .. tail end
+			if v <= 80 then return "Firm" .. tail end
+			return "Rock hard" .. tail
+		end,
 		frequency = function(v)
 			if v < 1.3 then return "Very soft: floats and leans a lot" end
 			if v < 2.2 then return "Soft: leans hard in turns" end
@@ -319,15 +329,48 @@ if CLIENT then
 		return cp:Help(text)
 	end
 
+	local function display(cp, n)
+		section(cp, n, "Display")
+		check(cp, "Aim at a wheel to read its numbers", "smarter_suspension_show_labels")
+		check(cp, "Show the constraint lines", "smarter_suspension_show_geometry")
+		note(cp, "Corner brackets, click rings and the aim card stay on either way.")
+		check(cp, "Ghost wheels at the travel limits", "smarter_suspension_show_ghosts")
+		check(cp, "Interface sounds", "smarter_suspension_sounds")
+		check(cp, "Half-Life style crosshair while this tool is out", "smarter_suspension_crosshair")
+		if fx() then check(cp, "Still pictures instead of the moving preview", "smarter_suspension_reduce_motion") end
+		if fx() then slider(cp, "HUD size", "smarter_suspension_ui_scale", 0.7, 1.6, 2) end
+	end
+
+	-- Two menus. Simple (the default): Firmness and Ride height; the tool works out everything else from the vehicle.
+	-- Advanced: every setting. Ticking the box rebuilds the panel in place.
 	function TOOL.BuildCPanel(cp)
 		if fx() then fx().Header(cp) end
-		note(cp, "1. Right click the baseplate.  2. Left click every wheel.  3. Press Build (or E + right click).\n"
-			.. "Place the wheels exactly where you want them first: the suspension holds that ride height. "
-			.. "Mass is read from everything physically constrained to the baseplate; parented props are ignored. "
-			.. "Each wheel gets 4 constraints (axle bearing, 2 locating arms, 1 spring). Dupe with AdvDupe2 to keep preload.")
+		local cv = GetConVar("smarter_suspension_advanced")
+		local advanced = cv and cv:GetBool()
+		if advanced then
+			note(cp, "1. Right click the baseplate.  2. Left click every wheel.  3. Press Build (or E + right click).\n"
+				.. "Place the wheels exactly where you want them first: the suspension holds that ride height. "
+				.. "Mass is read from everything physically constrained to the baseplate; parented props are ignored. "
+				.. "Each wheel gets 4 constraints (axle bearing, 2 locating arms, 1 spring). Dupe with AdvDupe2 to keep preload.")
+		else
+			note(cp, "1. Right click the baseplate.  2. Left click every wheel.  3. Press Build.\n"
+				.. "Put the wheels where you want them first: the suspension holds that height. Dupe with AdvDupe2.")
+		end
 		button(cp, "Build suspension", "smarter_suspension_build", true)
 		button(cp, "Remove suspension from selected wheels", "smarter_suspension_remove")
 		button(cp, "Clear selection", "smarter_suspension_clear")
+		check(cp, "Show every setting (advanced)", "smarter_suspension_advanced")
+
+		if not advanced then
+			section(cp, "01", "Ride")
+			rideSlider(cp, "Firmness", "firmness", 0, 100, 0)
+			note(cp, "Soft soaks up bumps but leans in turns; firm stays flat. The springs and damping are worked out "
+				.. "from your vehicle's weight, height and wheels. Watch LEAN above while you drag.")
+			rideSlider(cp, "Ride height", "ride_offset", -20, 20, 1)
+			note(cp, "Raise or lower the hull from where you built it.")
+			display(cp, "02")
+			return
+		end
 
 		section(cp, "01", "Ride")
 		rideSlider(cp, "Bounce frequency (Hz)", "frequency", 0.5, 6, 2)
@@ -369,14 +412,14 @@ if CLIENT then
 		rideSlider(cp, "Damping (0 = auto)", "override_damping", 0, 30000, 0)
 		rideSlider(cp, "Preload (-1 = auto)", "override_preload", -1, 50, 1)
 
-		section(cp, "05", "Display")
-		check(cp, "Aim at a wheel to read its numbers", "smarter_suspension_show_labels")
-		check(cp, "Show the constraint lines", "smarter_suspension_show_geometry")
-		note(cp, "Corner brackets, click rings and the aim card stay on either way.")
-		check(cp, "Ghost wheels at the travel limits", "smarter_suspension_show_ghosts")
-		check(cp, "Interface sounds", "smarter_suspension_sounds")
-		check(cp, "Half-Life style crosshair while this tool is out", "smarter_suspension_crosshair")
-		if fx() then check(cp, "Still pictures instead of the moving preview", "smarter_suspension_reduce_motion") end
-		if fx() then slider(cp, "HUD size", "smarter_suspension_ui_scale", 0.7, 1.6, 2) end
+		display(cp, "05")
 	end
+
+	local buildPanel = TOOL.BuildCPanel
+	cvars.AddChangeCallback("smarter_suspension_advanced", function()
+		local cp = controlpanel and controlpanel.Get(MODE)
+		if not IsValid(cp) then return end
+		cp:ClearControls()
+		buildPanel(cp)
+	end, "SmarterSuspensionMenu")
 end

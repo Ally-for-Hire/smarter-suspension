@@ -261,6 +261,34 @@ function M.words(mt)
 	return w
 end
 
+-- Simple mode: one Firmness slider (0 soft .. 100 firm) sets how far the hull may lean in a hard turn, and the bounce
+-- frequency that gives that lean is solved from the vehicle's own weight, height and wheel spread. The same Hz feels
+-- flat on a wide, low tank and floppy on a tall, narrow one, so players pick the feel and the tool picks the Hz.
+-- Firmness 50 = 0.55 degrees, what heavy tanks tuned by feel settled on (3 Hz on 1000 kg, 32 high, 106 wide).
+M.SIMPLE = { soft = 3, mid = 0.55, firm = 0.2, fmin = 1, fmax = 5, zeta = 0.45 }
+
+function M.targetLean(firmness)
+	local S = M.SIMPLE
+	local v = min(100, max(0, firmness or 50))
+	if v <= 50 then return S.soft * (S.mid / S.soft) ^ (v / 50) end
+	return S.mid * (S.firm / S.mid) ^ ((v - 50) / 50)
+end
+
+-- veh1: the vehicle with its springs planned at 1 Hz (every k grows with f^2). Solves the steady hard-turn and
+-- hard-stop lean m a H / (f^2 R - m g H) = target for f, takes the firmer of the two, and clamps to [fmin, fmax].
+function M.solveFrequency(veh1, leanDeg)
+	local H, m = M.arm(veh1), veh1.mass
+	local R, P = 0, 0
+	for _, s in ipairs(veh1.stations) do
+		R, P = R + s.k * s.y * s.y, P + s.k * s.x * s.x
+	end
+	local need = m * H * (M.HARD * M.G / (max(leanDeg, 0.01) * pi / 180) + M.G)
+	local f2 = 0
+	if R > 1e-6 then f2 = need / R end
+	if P > 1e-6 then f2 = max(f2, need / P) end
+	return min(M.SIMPLE.fmax, max(M.SIMPLE.fmin, sqrt(f2)))
+end
+
 -- An example tank for previews before anything is selected: 6 wheels, 1500 kg hull, 100 kg wheels of radius 20 whose
 -- centres sit 10 below the hull's centre of mass, the hull between the two rows of wheels.
 function M.example(plan, cfg)

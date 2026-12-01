@@ -2,6 +2,13 @@
 
 ## 1.3.0
 
+- **A simple menu by default: Firmness and Ride height.** Firmness sets how far the hull may lean in a hard turn, and
+  the tool solves the bounce frequency from the vehicle's own weight, height and wheel spread, so a tall build gets
+  firmer springs than a low, wide one for the same feel (Firmness 50 is about 3 Hz on a heavy tank). Damping, travel
+  and spring length are set automatically; the HUD says when a build is too tall and narrow to get any firmer.
+  **Show every setting (advanced)** opens the full menu, whose values apply only while it is ticked.
+- README: a Limits section with the physics behind the trade-offs (damping vs firmness on light wheels, the softest
+  spring that still holds the hull up, why lean depends on the build).
 - The lean and dive figures were about three times too small. Each wheel travels on a straight line with its tilt
   locked to the hull, so the hull leans about the tyres' grip on the ground, not about the axles: the lever is the
   weight's full height above the ground, wheel radius included. LEAN, DIVE, the turn and brake scenes and the
