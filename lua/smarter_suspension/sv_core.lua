@@ -579,16 +579,48 @@ local function spring(plan, st, centerLocal, travelW)
 	end)
 end
 
-local function create(ply, plan)
+-- Build pacing. Constraint work is spread over server ticks against a fixed budget of EXPECTED cost (the server's
+-- rate and frame times are not measured): each piece of work has an estimated cost in microseconds, and all builds on
+-- the server together spend at most PACE_BUDGET per tick. A normal build fits in the first slice, so it finishes
+-- inside the click; a big one (or several players building at once) carries on over the next ticks.
+-- Costs are about 1.5x what selftest ss_pacetest.lua measured on an idle 66-tick server (rope 31 us, spring 30 us plus
+-- posing, bearing 49 us plus posing; a whole slice ~52 us per constraint), leaving room for busier physics scenes.
+local PACE_BUDGET = 4000 -- expected us of constraint work per tick, every build together (~25% of a 66-tick frame)
+local COST = {
+	posed = 100, -- bearing or spring: freeze and pose both props, build, put them back
+	rope = 50, link = 50, nocollide = 25, mass = 5,
+}
+SS.PaceBudget, SS.PaceCost = PACE_BUDGET, COST
+
+local paceUsed, paceTick = 0, nil
+local function tickNow() return engine.TickCount and engine.TickCount() or nil end
+-- Pays for the next piece of work, yielding to a later tick when this tick's budget is spent. The first piece of a
+-- tick always runs, so a piece bigger than the budget still makes progress.
+local function spend(cost)
+	while true do
+		local t = tickNow()
+		if t ~= paceTick then paceTick, paceUsed = t, 0 end
+		if paceUsed == 0 or paceUsed + cost <= PACE_BUDGET then break end
+		coroutine.yield()
+	end
+	paceUsed = paceUsed + cost
+end
+
+local function create(ply, plan, job)
 	local base = plan.base
-	local created = {}
-	local travelW = worldDir(base, plan.travelL):GetNormalized()
-	local armW = worldDir(base, plan.armL):GetNormalized()
-	local rightW = worldDir(base, plan.right):GetNormalized()
+	local created = job.created
 	local function keep(c) if IsValid(c) then created[#created + 1] = c end return c end
-	local oldMasses = {}
+	local function alive()
+		if not IsValid(base) then error("the baseplate was removed while building", 0) end
+		for _, st in ipairs(plan.stations) do
+			if not IsValid(st.wheel) then error("a wheel was removed while building", 0) end
+		end
+	end
+	local oldMasses = job.oldMasses
 	if plan.wheelRatio > 0 then
 		for _, st in ipairs(plan.stations) do
+			spend(COST.mass)
+			alive()
 			local po = st.wheel:GetPhysicsObject()
 			oldMasses[#oldMasses + 1] = { st.wheel, po:GetMass() }
 			po:SetMass(st.wheelMass)
@@ -596,33 +628,55 @@ local function create(ply, plan)
 			if duplicator then duplicator.StoreEntityModifier(st.wheel, "mass", { Mass = st.wheelMass }) end
 		end
 	end
+	-- Two rigid arms 90 degrees apart in the plane perpendicular to travel: the wheel centre
+	-- can only move along the travel axis (arc radius ~0.7 R, so travel is nearly straight).
+	-- With an angled travel axis the arms carry load * sin(angle) along armW at rest; anchor
+	-- them on the side that keeps that static share in tension (the native self-test showed
+	-- no measurable difference either way, so this is a conservative default).
+	local side = plan.angle >= 0 and -1 or 1
+	local R = plan.armLength
 	for _, st in ipairs(plan.stations) do
 		local wheel = st.wheel
-		local centerLocal = wheelCenterLocal(wheel)
-		local centerW = wheel:GetPhysicsObject():LocalToWorld(centerLocal)
-		local R = plan.armLength
+		-- every piece pays before it runs; a pause may let the props move, so directions are re-read after it
+		spend(plan.axles > 0 and COST.posed or COST.nocollide)
+		alive()
 		if plan.axles > 0 then
 			keep(bearing(plan, st))
 		elseif plan.nocollide and not IsValid(constraint.Find(wheel, base, "NoCollide", 0, 0)) then
 			keep(constraint.NoCollide(wheel, base, 0, 0)) -- the bearing normally carries the no-collide
 		end
-		-- Two rigid arms 90 degrees apart in the plane perpendicular to travel: the wheel centre
-		-- can only move along the travel axis (arc radius ~0.7 R, so travel is nearly straight).
-		-- With an angled travel axis the arms carry load * sin(angle) along armW at rest; anchor
-		-- them on the side that keeps that static share in tension (the native self-test showed
-		-- no measurable difference either way, so this is a conservative default).
-		local side = plan.angle >= 0 and -1 or 1
-		keep(rope(base, wheel, centerLocal, centerW + (armW * side + rightW) * (R / math.sqrt(2)), 0, true))
-		keep(rope(base, wheel, centerLocal, centerW + (armW * side - rightW) * (R / math.sqrt(2)), 0, true))
-		keep(spring(plan, st, centerLocal, travelW))
-		if st.upLimit then keep(rope(base, wheel, centerLocal, centerW - travelW * R, st.upLimit, false)) end
-		if st.droopLimit then keep(rope(base, wheel, centerLocal, centerW + travelW * R, st.droopLimit, false)) end
+		local pieces = { { COST.rope, 1 }, { COST.rope, -1 }, { COST.posed, "spring" } }
+		if st.upLimit then pieces[#pieces + 1] = { COST.rope, "up" } end
+		if st.droopLimit then pieces[#pieces + 1] = { COST.rope, "droop" } end
+		for _, pc in ipairs(pieces) do
+			spend(pc[1])
+			alive()
+			local travelW = worldDir(base, plan.travelL):GetNormalized()
+			local centerLocal = wheelCenterLocal(wheel)
+			local centerW = wheel:GetPhysicsObject():LocalToWorld(centerLocal)
+			local kind = pc[2]
+			if kind == "spring" then
+				keep(spring(plan, st, centerLocal, travelW))
+			elseif kind == "up" then
+				keep(rope(base, wheel, centerLocal, centerW - travelW * R, st.upLimit, false))
+			elseif kind == "droop" then
+				keep(rope(base, wheel, centerLocal, centerW + travelW * R, st.droopLimit, false))
+			else
+				local armW = worldDir(base, plan.armL):GetNormalized()
+				local rightW = worldDir(base, plan.right):GetNormalized()
+				keep(rope(base, wheel, centerLocal, centerW + (armW * side + rightW * kind) * (R / math.sqrt(2)), 0, true))
+			end
+		end
 	end
 	for _, l in ipairs(plan.links or {}) do
+		spend(COST.link)
+		alive()
 		keep(link(plan.stations[l[1]].wheel, plan.stations[l[2]].wheel, plan.nocollide))
 	end
 	if plan.nocollide then
 		for _, pr in ipairs(plan.touching or {}) do
+			spend(COST.nocollide)
+			alive()
 			local a, b = plan.stations[pr[1]].wheel, plan.stations[pr[2]].wheel
 			if not IsValid(constraint.Find(a, b, "NoCollide", 0, 0)) then keep(constraint.NoCollide(a, b, 0, 0)) end
 		end
@@ -650,44 +704,118 @@ local function create(ply, plan)
 	return created
 end
 
--- Builds (or rebuilds) the suspension. ply may be nil (self-test). Returns plan, constraints or nil, reason, and
--- calls onBuilt(plan, constraints) once the constraints exist.
+-- Builds still running, oldest first, and the one per baseplate.
+local jobs, jobOf, driving = {}, {}, false
+
+-- Stops an unfinished build: takes off what it made so far and puts changed wheel masses back.
+local function cancel(job)
+	if job.done then return end
+	job.done = true
+	if jobOf[job.base] == job then jobOf[job.base] = nil end
+	for _, c in ipairs(job.created) do if IsValid(c) then c:Remove() end end
+	for _, om in ipairs(job.oldMasses) do
+		if IsValid(om[1]) then
+			om[1]:GetPhysicsObject():SetMass(om[2])
+			if duplicator then duplicator.StoreEntityModifier(om[1], "mass", { Mass = om[2] }) end
+		end
+	end
+end
+
+-- Runs one slice of a build. Returns true while it still has work left.
+local function step(job)
+	if job.done then return false end
+	job.plan.ticks = job.plan.ticks + 1
+	local t0 = type(SysTime) == "function" and SysTime()
+	local ok, err = coroutine.resume(job.co)
+	if t0 then job.plan.sliceMs[#job.plan.sliceMs + 1] = (SysTime() - t0) * 1000 end -- real time of each slice
+	if not ok then
+		cancel(job)
+		if job.onFailed then job.onFailed(job.plan, tostring(err)) end
+		return false
+	end
+	if coroutine.status(job.co) == "dead" then
+		job.done = true
+		if jobOf[job.base] == job then jobOf[job.base] = nil end
+		-- outside the coroutine: an error in the callback must not take the finished suspension apart, nor stop the
+		-- driver that other players' builds are waiting on
+		if job.onBuilt then
+			local okCb, cbErr = pcall(job.onBuilt, job.plan, job.result)
+			if not okCb then ErrorNoHalt("Smarter Suspension: " .. tostring(cbErr) .. "\n") end
+		end
+		return false
+	end
+	return true
+end
+
+local function drive()
+	driving = false
+	if not engine.TickCount then paceUsed = 0 end -- no tick counter (unit tests): every drive is a new tick
+	local t = tickNow()
+	if t ~= nil and t == paceTick and paceUsed > 0 then
+		-- a click already spent this tick's budget (the timer can fire within the same tick): wait for a fresh one
+		driving = true
+		timer.Simple(0, drive)
+		return
+	end
+	local left = {}
+	for _, job in ipairs(jobs) do
+		if step(job) then left[#left + 1] = job end
+	end
+	jobs = left
+	if #jobs > 0 then
+		driving = true
+		timer.Simple(0, drive)
+	end
+end
+
+-- Stops the build still running on this baseplate, if any (a new build or a Remove on it replaces it).
+function SS.CancelBuild(base)
+	local job = jobOf[base]
+	if job then cancel(job) end
+end
+
+-- Builds (or rebuilds) the suspension. ply may be nil (self-test). Returns plan, constraints or nil, reason; calls
+-- onBuilt(plan, constraints) once every constraint exists, or onFailed(plan, reason) if a prop vanished meanwhile.
+-- When the build is not done inside this call, plan.deferred is set and the returned list is empty.
 -- A rebuild takes the old suspension off first and builds the new one only once the old constraints are really gone.
 -- GMod deletes removed entities at the end of a frame, and new constraints made while the old are still there come
 -- out seized (a bearing that will not spin, a wheel that will not travel, links that pass no drive), however long
 -- after the first build it happens. Measured natively in selftest ss_wheeltest.lua.
-function SS.Build(ply, base, wheels, cfg, onBuilt)
+function SS.Build(ply, base, wheels, cfg, onBuilt, onFailed)
 	local plan, err = SS.Plan(base, wheels, cfg)
 	if not plan then return nil, err end
+	SS.CancelBuild(base)
 	local gone = {}
 	for _, st in ipairs(plan.stations) do SS.RemoveLinks(st.wheel, base, plan.axles == 0, gone) end
 	if plan.links then SS.RemoveWheelLinks(plan.wheels, gone) end
-	plan.removed = #gone
-	local function finish()
-		local created = create(ply, plan)
-		if onBuilt then onBuilt(plan, created) end
-		return created
-	end
-	if #gone == 0 then return plan, finish() end
-	plan.deferred, plan.created = true, 0
-	local tries = 0
-	local function attempt()
-		if not IsValid(base) then return end
-		for _, st in ipairs(plan.stations) do if not IsValid(st.wheel) then return end end
-		for _, c in ipairs(gone) do
-			if IsValid(c) then
-				tries = tries + 1
-				if tries < 100 then timer.Simple(0, attempt) end
-				return
-			end
+	plan.removed, plan.created, plan.ticks, plan.sliceMs = #gone, 0, 0, {}
+	local job = { base = base, plan = plan, created = {}, oldMasses = {}, onBuilt = onBuilt, onFailed = onFailed }
+	job.co = coroutine.create(function()
+		local tries = 0
+		if #gone > 0 then coroutine.yield() end -- removed entities go at the end of the frame: never build in it
+		while true do
+			local waiting = false
+			for _, c in ipairs(gone) do if IsValid(c) then waiting = true break end end
+			if not waiting then break end
+			tries = tries + 1
+			if tries >= 100 then error("the old suspension did not go away", 0) end
+			coroutine.yield()
 		end
-		finish()
+		job.result = create(ply, plan, job)
+	end)
+	jobOf[base] = job
+	if not step(job) then return plan, job.result or {} end
+	plan.deferred = true
+	jobs[#jobs + 1] = job
+	if not driving then
+		driving = true
+		timer.Simple(0, drive)
 	end
-	timer.Simple(0, attempt)
 	return plan, {}
 end
 
 function SS.Remove(base, wheels)
+	SS.CancelBuild(base)
 	local removed = 0
 	if not IsValid(base) then return 0 end
 	for _, w in ipairs(wheels) do

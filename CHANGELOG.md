@@ -4,6 +4,11 @@
 
 - **Server setting `smarter_suspension_max_wheels`** (default 24, 0 = no limit): the most wheels one build may take,
   so one click cannot spawn thousands of constraints on a public server.
+- **Building never stalls the server.** Constraints are made against a fixed per-tick budget of expected cost,
+  shared by every build on the server: a typical tank still builds inside the click, a 24-wheel linked tank takes
+  3 ticks (about 45 ms; the worst tick spent 2.4 ms natively), and several players building at once take turns.
+  Rebuilding or removing while a build is still running replaces it cleanly; a prop deleted mid-build stops the
+  build and takes off what it had made.
 - Steam Workshop release: publishing a GitHub release now also updates the Workshop item.
 
 ## 1.4.0

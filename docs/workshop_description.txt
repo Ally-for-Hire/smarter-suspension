@@ -34,6 +34,7 @@ The menu shows a live animation of [i]your[/i] vehicle on [i]your[/i] settings: 
 [list]
 [*][b]Only stock GMod constraints[/b] (about 4 per wheel), so AdvDupe2 dupes paste and drive [b]even on servers without this addon[/b], rotated pastes included.
 [*][b]Zero server cost after building.[/b] No entities, no per-tick code; your vehicle is plain constraints.
+[*][b]No lag spike while building.[/b] Constraint work is paced per server tick: a normal tank builds instantly, a 24-wheel monster takes a few ticks, and players building at once take turns.
 [*][b]No content to download.[/b] Lua only, about 140 KB. No dependencies.
 [*][b]Prop protection aware.[/b] Only works on props you own (CPPI), and everything it makes is undoable and counted under your constraints for cleanup.
 [*][b]Server owners:[/b] smarter_suspension_max_wheels (default 24, 0 = no limit) caps the wheels per build.

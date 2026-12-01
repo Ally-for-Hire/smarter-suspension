@@ -77,15 +77,24 @@ local function run()
 	out.modifier_source = src
 
 	local bot = player.CreateNextBot("ss_mass_bot")
-	local live = {}
+	local live, built, failedBuild = {}, 0, false
+	-- builds are paced over ticks (SS.Build carries big or same-tick builds over), so start all six, then check
+	-- once every one has reported done
 	for lane, c in ipairs(CASES) do
 		local v = spawn(-9100 + ((lane - 1) % 3) * 3200, -9000 + math.floor((lane - 1) / 3) * 6000)
 		v.c = c
 		local cfg = c.simple and { advanced = 0, firmness = 50, wheel_ratio = c.ratio }
 			or { frequency = 3, damping_ratio = 0.45, wheel_ratio = c.ratio }
-		local plan, err = SmarterSuspension.Build(c.undo and bot or nil, v.hull, v.wheels, cfg)
+		v.builtPos, v.builtAng = v.hull:GetPos(), v.hull:GetAngles()
+		local plan, err = SmarterSuspension.Build(c.undo and bot or nil, v.hull, v.wheels, cfg,
+			function() built = built + 1 end, function(_, why) failedBuild = why end)
 		if not plan then check(false, "%s builds: %s", c.name, tostring(err)) return end
 		v.plan = plan
+		live[#live + 1] = v
+	end
+	local function checkCases()
+	for _, v in ipairs(live) do
+		local c, plan = v.c, v.plan
 		local want = c.ratio > 0 and HULL / 6 / c.ratio or WHEELM
 		local now = masses(v)
 		check(allNear(now, want), "%s: wheel masses %.2f (want %.2f), plan ratio %.2f", c.name, now[1], want, plan.ratio)
@@ -101,8 +110,6 @@ local function run()
 			for _, w in ipairs(v.wheels) do if w.EntityMods and w.EntityMods.mass then mods = mods + 1 end end
 			check(mods == 0, "ratio0: no mass modifier stored on the wheels")
 		end
-		v.builtPos, v.builtAng = v.hull:GetPos(), v.hull:GetAngles()
-		live[#live + 1] = v
 	end
 
 	-- dupes: stock duplicator on one wheel of the ratio 2 vehicle
@@ -204,6 +211,14 @@ local function run()
 			file.Write("ss_selftest/mass.json", util.TableToJSON(out, true))
 			log("DONE")
 		end
+	end)
+	end -- checkCases
+	timer.Create("SSMassWait", 0.05, 200, function()
+		if failedBuild then timer.Remove("SSMassWait") check(false, "a build stopped: %s", failedBuild) return end
+		if built < #CASES then return end
+		timer.Remove("SSMassWait")
+		log("all %d builds done", built)
+		checkCases()
 	end)
 end
 

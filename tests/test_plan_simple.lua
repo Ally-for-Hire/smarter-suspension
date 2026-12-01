@@ -34,7 +34,8 @@ SERVER, CLIENT = true, false
 IsValid = function(x) return x ~= nil and x ~= false and x ~= noop and not (type(x) == "table" and rawget(x, "removed")) end
 include = function(p) return dofile("lua/" .. p) end
 physenv = { GetGravity = function() return Vector(0, 0, -600) end }
-engine = { TickInterval = function() return 1 / 66 end }
+local tickN = 1
+engine = { TickInterval = function() return 1 / 66 end, TickCount = function() return tickN end }
 SmarterSuspension = nil
 
 local function phys(mass, centre)
@@ -175,7 +176,10 @@ constraint = {
 function V:Angle() return {} end
 local queued = {}
 timer = { Simple = function(_, fn) queued[#queued + 1] = fn end }
-local function tick() local q = queued queued = {} for _, fn in ipairs(q) do fn() end end
+-- one server tick: the pacing budget starts over, then the timers queued last tick run
+local function tick() tickN = tickN + 1 local q = queued queued = {} for _, fn in ipairs(q) do fn() end end
+-- runs ticks until no build is left pending, then starts a fresh tick (a quiet server)
+local function settle() for _ = 1, 500 do if #queued == 0 then break end tick() end tick() end
 WorldToLocal = function(p, a) return Vector(p), a end
 LocalToWorld = function(p, a) return Vector(p), a end
 function V:Distance(b) return (self - b):Length() end
@@ -250,6 +254,7 @@ end
 local tpl = SS.Plan(tbase, tws, {})
 ok(#tpl.touching == 4 and #SS.Touching({ Vector(0, 0, 0), Vector(100, 0, 0) }, { 47.5, 47.5 }) == 0,
 	("touching: 4 neighbour pairs, 100 apart is clear (%d)"):format(#tpl.touching))
+settle() -- a quiet server: builds share one budget per tick
 SS.Build(nil, tbase, tws, { axles = 1 })
 ok(ncPairs() == 4, "tank build no-collides the 4 touching pairs")
 SS.Build(nil, tbase, tws, { axles = 1 })
@@ -288,6 +293,7 @@ local ply = { AddCleanup = function() end }
 local keepPlan = SS.Plan(mbase, mws, {})
 ok(keepPlan.wheelRatio == 0 and keepPlan.stations[1].wheelMass == 101 and keepPlan.stations[6].wheelMass == 106,
 	"ratio 0: the plan uses each wheel's own mass")
+settle()
 SS.Build(nil, mbase, mws, {})
 ok(next(setTo) == nil, "ratio 0: the build leaves wheel masses alone")
 local share = 1060 / 6 / 2
@@ -298,6 +304,7 @@ ok(same and math.abs(rp.ratio - 2) < 1e-6, ("ratio 2: every wheel planned at %.1
 ok(SS.Plan(mbase, mws, { advanced = 0, wheel_ratio = 2 }).wheelRatio == 2, "the ratio works in the simple menu too")
 for _, w in ipairs(mws) do w.Constraints = {} end
 mbase.Constraints = {}
+settle()
 SS.Build(ply, mbase, mws, { wheel_ratio = 2 })
 local allSet = true
 for _, w in ipairs(mws) do allSet = allSet and math.abs((setTo[w] or 0) - share) < 1e-6 and math.abs((stored[w] or 0) - share) < 1e-6 end
@@ -309,6 +316,103 @@ for i, w in ipairs(mws) do restored = restored and setTo[w] == 100 + i and store
 ok(restored, "undo puts every wheel's old mass back")
 ok(SS.Plan(mbase, mws, { wheel_ratio = 1e-9 }).stations[1].wheelMass == 50000, "a tiny ratio is clamped to 50000 kg")
 duplicator, undo = nil, nil
+
+-- Build pacing: constraint work is spread over ticks against a fixed expected-cost budget shared by every build
+local function rig(n)
+	local b = ent(3000, Vector(0, 0, 0), 20)
+	local ws = {}
+	for i = 1, n do
+		local side = i <= n / 2 and -1 or 1
+		local k = (i - 1) % (n / 2)
+		ws[i] = ent(100, Vector(330 - k * 60, side * 70, -11), 21)
+	end
+	for _, e in ipairs({ b, unpack(ws) }) do
+		e.GetAngles = function() return {} end
+		e.SetPos, e.SetAngles = function() end, function() end
+		e:GetPhysicsObject().Wake = function() end
+	end
+	return b, ws
+end
+local function live(ws)
+	local n, seen = 0, {}
+	for _, w in ipairs(ws) do
+		for _, c in pairs(w.Constraints) do if not seen[c] and not c.removed then n = n + 1 end seen[c] = true end
+	end
+	return n
+end
+-- expected cost of each constraint made, per tick, read back from what the stand-in library records
+local C, spentAt = SS.PaceCost, {}
+local real = {}
+for k, fn in pairs(constraint) do real[k] = fn end
+local function charge(c)
+	if c.Type == "Elastic" or (c.Type == "AdvBallsocket" and c.xmin == -180) then return C.posed end
+	if c.Type == "Rope" then return C.rope end
+	if c.Type == "NoCollide" then return C.nocollide end
+	return C.link
+end
+for _, k in ipairs({ "AdvBallsocket", "Rope", "Elastic", "NoCollide" }) do
+	constraint[k] = function(...)
+		local c = real[k](...)
+		spentAt[tickN] = (spentAt[tickN] or 0) + charge(c)
+		return c
+	end
+end
+
+settle()
+local bigBase, big = rig(24)
+local doneP, doneC, calls = nil, nil, 0
+local bp24, made24 = SS.Build(nil, bigBase, big, { axles = 2 }, function(p, c) doneP, doneC, calls = p, c, calls + 1 end)
+local first = tickN
+ok(bp24 and bp24.deferred and #made24 == 0 and calls == 0 and live(big) > 0,
+	("24 wheels: starts in the click, carries on later (%d made now)"):format(live(big)))
+settle()
+local want = 24 * 4 + 22
+ok(calls == 1 and doneC and #doneC == want and live(big) == want and doneP.created == want,
+	("24 wheels: finishes with every constraint, reports once (%d of %d, %d calls)"):format(doneC and #doneC or -1, want, calls))
+local worst, slices = 0, 0
+for t = first, tickN do
+	if spentAt[t] then slices = slices + 1 worst = math.max(worst, spentAt[t]) end
+end
+ok(slices > 1 and worst <= SS.PaceBudget and bp24.ticks == slices,
+	("24 wheels: %d ticks, at most %d of %d expected us in any tick"):format(slices, worst, SS.PaceBudget))
+
+-- a typical 6-wheel tank fits in one click
+settle()
+local sixBase, six = rig(6)
+local sp, sm = SS.Build(nil, sixBase, six, { axles = 1 })
+ok(not sp.deferred and #sm == 24, ("6 wheels: built inside the click (%d constraints)"):format(#sm))
+-- builds in the same tick share that tick's budget: two 12-wheel tanks do not both fit
+settle()
+local twA, twAw = rig(12)
+local twB, twBw = rig(12)
+local pa = SS.Build(nil, twA, twAw, { axles = 1 })
+local pb = SS.Build(nil, twB, twBw, { axles = 1 })
+ok(pb.deferred and live(twBw) < 48, ("a second build in the same tick waits (first deferred: %s)"):format(tostring(pa.deferred)))
+settle()
+ok(live(twAw) == 48 and live(twBw) == 48, "and both finish")
+
+-- rebuilding while a build is still running takes the half-built one off first: no doubles
+settle()
+local rb, rws = rig(24)
+local firstDone = false
+local rp = SS.Build(nil, rb, rws, { axles = 2 }, function() firstDone = true end)
+local partial = live(rws)
+SS.Build(nil, rb, rws, { axles = 1 })
+settle()
+ok(rp.deferred and partial > 0 and not firstDone and live(rws) == 24 * 4,
+	("rebuild mid-build: the first never finishes, one clean suspension (%d after, %d mid-build)"):format(live(rws), partial))
+
+-- a wheel deleted mid-build: the build stops, takes off what it made and says why
+settle()
+local fb, fws = rig(24)
+local why
+local fp = SS.Build(nil, fb, fws, { axles = 2 }, nil, function(_, reason) why = reason end)
+ok(fp.deferred, "24 linked wheels do not fit in one tick")
+fws[24].removed = true
+settle()
+ok(why and why:find("removed while building", 1, true) and live(fws) == 0,
+	("prop deleted mid-build: stopped and cleaned up (%s, %d left)"):format(tostring(why), live(fws)))
+for k, fn in pairs(real) do constraint[k] = fn end
 
 print(("%d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

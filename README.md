@@ -288,6 +288,9 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
   constraints, counted under each player's constraints for cleanup and undo.
 - It only works on props the player owns when a CPPI prop protection addon is installed.
 - `smarter_suspension_max_wheels` (default 24, 0 = no limit) caps the wheels one build may take.
+- Building is paced: constraint work is spread over ticks against a fixed budget (about 4 ms of expected work per tick,
+  shared by everyone building at once), so a typical tank builds inside the click and a big one takes a few ticks
+  instead of a hitch.
 
 ## Troubleshooting
 
@@ -319,12 +322,14 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 - `luajit tests/test_wheel_cap.lua` checks the server wheel cap (`smarter_suspension_max_wheels`).
 - `selftest/zz_ss_selftest` holds physics self-tests for a dedicated server. They only run when the server's
   `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt`, `run_pivot.txt`, `run_steer.txt`,
-  `run_wheels.txt`, `run_drift.txt` or `run_mass.txt`), so the folder is safe to leave installed. `run_steer.txt` (content `1`, `2` or `3`) measures how
+  `run_wheels.txt`, `run_drift.txt`, `run_mass.txt` or `run_pace.txt`; one at a time, since each clears the map's props), so the folder is safe to leave installed. `run_steer.txt` (content `1`, `2` or `3`) measures how
   far a tracked rig keeps turning after the steering is released, across bias, firmness, weight position and the
   simple menu. `run_wheels.txt` checks the Wheels choices (linked sides spin together and drive from the hub, car
   wheels keep the builder's own constraints) and live rebuilds. `run_drift.txt` measures the hull's pitch at rest with
   a travel angle, with and without touching wheels. `run_mass.txt` checks the Wheel mass ratio (masses set, level
-  settle, undo restores them, stock and AdvDupe2 pastes keep them).
+  settle, undo restores them, stock and AdvDupe2 pastes keep them). `run_pace.txt` times real constraint creation and
+  checks paced builds (one click for a small tank, a 24-wheel tank over a few ticks, builds sharing a tick, a rebuild
+  mid-build, and the paced tank settling level).
 - `python tools/make_art.py` redraws every image and animation in `docs/images` (needs Pillow, Trebuchet MS and
   LuaJIT; the animations run the tool's own `motion.lua`).
 - [`DESIGN.md`](DESIGN.md) lists the visual rules.
