@@ -25,14 +25,18 @@
 2. **Create the Workshop item once:** Actions > Workshop upload > Run workflow, tick **create**, pick the
    visibility. The run uploads with the title, `docs/workshop_description.txt` and the animated
    `docs/images/workshop_icon.gif` (keep it under 1 MB, Steam's preview limit), then commits the new item's ID to `.github/workshop_id`. From then on every run updates that item.
-3. If the new item shows as hidden, accept the
+3. Set its tags once: `python tools/workshop_tags.py` (see Tags below).
+4. If the new item shows as hidden, accept the
    [Workshop legal agreement](https://steamcommunity.com/sharedfiles/workshoplegalagreement) once on that account.
 
 ## Later
 
 - **"Steam login failed":** the saved login expired or was signed out. Run `tools/workshop_login.ps1` again.
 - **Title, description and icon** are only sent when the item is created; edit them on the Workshop page after that.
-  Tags come from `addon.json`.
+- **Tags:** SteamCMD cannot set them, so a new item starts untagged and missing from the Workshop's addon filters
+  (gmpublish will not touch an untagged item either). Once, with Steam open and signed in as the owner, run
+  `python tools/workshop_tags.py`: it sets `Addon`, the `addon.json` type and tags through the Steam API that ships with
+  Garry's Mod, and nothing else. Every upload checks the tags afterwards and warns if they are gone.
 - **Gallery:** SteamCMD can only send the one preview, so add screenshots and a short YouTube clip by hand on the
   Workshop page (Owner controls > Add/edit images & videos). The description already embeds the README GIFs from
   GitHub, so keep their file names.

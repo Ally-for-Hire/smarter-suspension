@@ -246,6 +246,20 @@ jobs:
             echo "https://steamcommunity.com/sharedfiles/workshoplegalagreement"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Check the Workshop tags
+        # SteamCMD cannot set tags; without "Addon" and "tool" the item drops out of the Workshop's addon filters
+        if: steps.item.outputs.skip != 'true'
+        continue-on-error: true
+        env:
+          ITEM: ${{ steps.upload.outputs.id }}
+        run: |
+          tags=$(curl -fsS -X POST https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/             --form-string itemcount=1 --form-string "publishedfileids[0]=$ITEM"             | python3 -c 'import json,sys; f=json.load(sys.stdin)["response"]["publishedfiledetails"][0]; print(",".join(t["tag"] for t in f.get("tags", [])))')
+          echo "Workshop tags: ${tags:-none}"
+          case ",$tags," in
+            *,Addon,*) ;;
+            *) echo "::warning::The Workshop item has no Addon tag, so it is missing from the addon filters. On a PC with Steam signed in as the owner, run: python tools/workshop_tags.py" ;;
+          esac
+
       - name: Forget the Steam login
         if: always()
         run: rm -rf "$RUNNER_TEMP/steamcmd/config" "$HOME/Steam" "$HOME/.steam"

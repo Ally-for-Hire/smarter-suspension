@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3849234832"><b>STEAM WORKSHOP</b></a> &nbsp;·&nbsp;
   <a href="#install"><b>INSTALL</b></a> &nbsp;·&nbsp;
   <a href="#how-to-use"><b>HOW TO USE</b></a> &nbsp;·&nbsp;
   <a href="#settings"><b>SETTINGS</b></a> &nbsp;·&nbsp;
@@ -92,6 +93,11 @@ The HUD warns as well. Springs barely change this: wider-set wheels or lower wei
 ## Install
 
 <p align="center"><img src="docs/images/install.png" alt="Install path" width="90%"></p>
+
+**Easiest:** subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3849234832) and restart Garry's Mod (or your server). Updates arrive on
+their own.
+
+**Or by hand** (servers without Workshop content, or to try a version early):
 
 1. Download `smarter_suspension.zip` from the [latest release](../../releases/latest).
 2. Open your Garry's Mod addons folder:
