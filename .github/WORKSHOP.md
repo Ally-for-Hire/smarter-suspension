@@ -14,12 +14,14 @@
    [GitHub CLI](https://cli.github.com/) signed in:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File tools/workshop_login.ps1 -SteamUser <your steam login name>
+   powershell -ExecutionPolicy Bypass -File tools/workshop_login.ps1 -SteamUser <your steam account name>
    ```
 
    It starts SteamCMD in a temporary folder; you type your password and Steam Guard code into SteamCMD. It then
    stores `STEAM_USERNAME` and `STEAM_VDF` (SteamCMD's saved login) as secrets and deletes the folder. Use the
    account that should own the Workshop item, and one that owns Garry's Mod.
+   `-SteamUser` is the name you type to sign in, not your profile name (Steam > your name > Account details shows
+   it as "<name>'s account"). If it says no login was saved, it lists what SteamCMD wrote and the usual causes.
 2. **Create the Workshop item once:** Actions > Workshop upload > Run workflow, tick **create**, pick the
    visibility. The run uploads with the title, `docs/workshop_description.txt` and the animated
    `docs/images/workshop_icon.gif` (keep it under 1 MB, Steam's preview limit), then commits the new item's ID to `.github/workshop_id`. From then on every run updates that item.
