@@ -1,0 +1,18 @@
+{
+	"title": "Smarter Suspension",
+	"type": "tool",
+	"tags": [
+		"build",
+		"realism"
+	],
+	"ignore": [
+		"tests/*",
+		"selftest/*",
+		"tools/*",
+		"docs/*",
+		"dist/*",
+		"*.md",
+		".git*",
+		"LICENSE"
+	]
+}

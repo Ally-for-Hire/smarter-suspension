@@ -1,0 +1,285 @@
+-- Headless smoke test for cl_fx.lua: stubs the GMod client API (fonts are strict: drawing with a font that
+-- was never created fails, like the real game) and runs every draw path, with and without the HL2 scheme fonts.
+local calls = setmetatable({}, { __index = function() return 0 end })
+local function stubfn(name) return function() calls[name] = calls[name] + 1 return 1, 1 end end
+local function stubtbl(prefix, names)
+	local t = {}
+	for _, n in ipairs(names) do t[n] = stubfn(prefix .. n) end
+	return t
+end
+local T = 0
+RealTime = function() return T end
+FrameTime = function() return 0.016 end
+ScrW = function() return 1920 end
+ScrH = function() return 1080 end
+CurTime = RealTime
+Color = function(r, g, b, a) return { r = r, g = g, b = b, a = a or 255 } end
+Material = function() return {} end
+local VM = {}
+VM.__index = VM
+function VM:Dot(o) return self.x * o.x + self.y * o.y + self.z * o.z end
+function VM:Cross(o) return setmetatable({ x = self.y * o.z - self.z * o.y, y = self.z * o.x - self.x * o.z, z = self.x * o.y - self.y * o.x }, VM) end
+function VM:Length() return math.sqrt(self:Dot(self)) end
+function VM:GetNormalized() local l = self:Length() if l == 0 then l = 1 end return setmetatable({ x = self.x / l, y = self.y / l, z = self.z / l }, VM) end
+function VM:Distance(o) return (self - o):Length() end
+function VM:ToScreen() return { x = 960 + self.x, y = 540 + self.y, visible = true } end
+VM.__add = function(a, b) return setmetatable({ x = a.x + b.x, y = a.y + b.y, z = a.z + b.z }, VM) end
+VM.__sub = function(a, b) return setmetatable({ x = a.x - b.x, y = a.y - b.y, z = a.z - b.z }, VM) end
+VM.__unm = function(a) return setmetatable({ x = -a.x, y = -a.y, z = -a.z }, VM) end
+VM.__mul = function(a, b)
+	if type(a) == "number" then return setmetatable({ x = a * b.x, y = a * b.y, z = a * b.z }, VM) end
+	return setmetatable({ x = a.x * b, y = a.y * b, z = a.z * b }, VM)
+end
+Vector = function(x, y, z) return setmetatable({ x = x or 0, y = y or 0, z = z or 0 }, VM) end
+Angle = function() return {} end
+math.Clamp = function(v, a, b) return v < a and a or (v > b and b or v) end
+TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP, TEXT_ALIGN_BOTTOM = 0, 1, 2, 3, 4
+CHAN_STATIC, RENDERGROUP_OTHER = 6, 7
+color_black = Color(0, 0, 0)
+
+local hooks = {}
+hook = { Add = function(ev, id, fn) hooks[ev .. "/" .. id] = fn end }
+local convars = { bump_height = 12 }
+GetConVar = function(n)
+	local key = n:gsub("^smarter_suspension_", "")
+	return {
+		GetBool = function() local v = convars[key] return v == nil or v ~= 0 end,
+		GetFloat = function() return convars[key] or 1 end,
+		GetDefault = function() return "1" end,
+	}
+end
+
+local fonts, schemeFonts = {}, { HudNumbers = true, HudNumbersGlow = true }
+local function needFont(f) assert(fonts[f] or schemeFonts[f], "'" .. tostring(f) .. "' isn't a valid font") end
+surface = stubtbl("surface.", { "SetDrawColor", "DrawRect", "DrawLine", "DrawOutlinedRect", "DrawPoly", "SetMaterial",
+	"DrawTexturedRect", "SetAlphaMultiplier", "PlaySound" })
+surface.CreateFont = function(name) fonts[name] = true end
+surface.SetFont = needFont
+surface.GetTextSize = function(s) return #s * 7, 14 end
+draw = {
+	NoTexture = stubfn("NoTexture"),
+	RoundedBox = stubfn("RoundedBox"),
+	SimpleText = function(s, f) needFont(f) return #tostring(s) * 8, 14 end,
+	SimpleTextOutlined = function(s, f) needFont(f) return #tostring(s) * 8, 14 end,
+}
+render = stubtbl("render.", { "SetMaterial", "DrawBeam", "DrawQuadEasy", "DrawSprite", "StartBeam", "AddBeam", "EndBeam",
+	"SetColorMaterial", "DrawQuad", "DrawSphere", "MaterialOverride", "SetColorModulation", "SetBlend" })
+cam = { IgnoreZ = stubfn("IgnoreZ") }
+halo = { Add = stubfn("halo.Add") }
+local panels = {}
+local function noop() end
+vgui = { Create = function()
+	local p = { SetTall = function(self, h) self.h = h end, GetTall = function(self) return self.h or 0 end, SetCursor = noop,
+		GetWide = function() return 330 end, GetParent = function() return nil end, IsHovered = function() return true end,
+		CursorPos = function() return 120, 10 end, MouseCapture = noop, InvalidateLayout = noop }
+	panels[#panels + 1] = p
+	return p
+end }
+local lastCmd, cmdCount = nil, 0
+RunConsoleCommand = function(c, v) lastCmd, cmdCount = { c, v }, cmdCount + 1 end
+MOUSE_LEFT, MOUSE_RIGHT = 107, 108
+EyePos = function() return Vector(0, 0, 100) end
+EyeAngles = function() return { Right = function() return Vector(0, 1, 0) end, Forward = function() return Vector(0, 0, -1) end } end
+util = { TraceLine = function(t) return { Hit = true, HitPos = t.start - Vector(0, 0, 40) } end }
+
+local ent = {}
+ent.__index = ent
+function ent:IsValid() return true end
+function ent:IsWorld() return false end
+function ent:IsPlayer() return false end
+function ent:EntIndex() return self.idx or 5 end
+function ent:OBBMins() return Vector(-20, -20, -20) end
+function ent:OBBMaxs() return Vector(20, 20, 20) end
+function ent:WorldSpaceCenter() return Vector(10, 0, 0) end
+function ent:BoundingRadius() return 40 end
+function ent:LocalToWorld(v) return v end
+function ent:GetPos() return Vector(0, 0, 0) end
+function ent:GetAngles() return {} end
+function ent:GetModel() return "models/hunter/tubes/circle2x2.mdl" end
+function ent:SetPos() end
+function ent:SetAngles() end
+function ent:SetupBones() end
+function ent:SetNoDraw() end
+function ent:DrawModel() calls.DrawModel = calls.DrawModel + 1 end
+function ent:Remove() calls.GhostRemoved = calls.GhostRemoved + 1 end
+IsValid = function(e) return e ~= nil and e ~= false end
+Entity = function(i) return setmetatable({ idx = i }, ent) end
+ClientsideModel = function() return setmetatable({}, ent) end
+EYE_IDX = 3
+local weapon = { GetClass = function() return "gmod_tool" end, GetMode = function() return "smarter_suspension" end }
+LocalPlayer = function()
+	return { EmitSound = stubfn("EmitSound"), GetActiveWeapon = function() return weapon end,
+		GetEyeTrace = function() return { Entity = Entity(EYE_IDX) } end }
+end
+
+local function load()
+	hooks = {}
+	dofile("lua/smarter_suspension/cl_fx.lua")
+	return SmarterSuspensionFX
+end
+
+local function station(i, cL)
+	return { e = i, cL = cL, k = 15700, c = 2430, p = i * 3, m = 300 + i * 50, f = 1.5, z = 0.7, wm = 88 }
+end
+local function plan(stations)
+	return { wheels = { 1, 2, 3 }, base = 9, fwd = Vector(1, 0, 0), up = Vector(0, 0, 1), right = Vector(0, 1, 0),
+		travelL = Vector(0, 0, 1), armL = Vector(1, 0, 0), angle = 20, comL = Vector(0, 0, 5), baseComL = Vector(0, 0, 0),
+		mass = 1060, parts = 4, parented = 1, ratio = 2.1, wheelMass = 264, springLength = 100, rdamping = 1,
+		warnings = { "1 wheel(s) roll about an axis up to 25 deg off the axle line: they will fight the bearing when driven. Re-angle them." },
+		stations = stations }
+end
+local full = plan({ station(1, Vector(-80, 40, 0)), station(2, Vector(0, 40, 0)), station(3, Vector(80, -40, 0)),
+	station(4, Vector(80, 40, 0)), station(5, Vector(-80, -40, 0)) })
+full.stations[2].ul, full.stations[2].dl = 14, 22
+local line2 = plan({ station(1, Vector(-80, 40, 0)), station(2, Vector(80, 40, 0)) })
+local outside = plan({ station(1, Vector(-80, 40, 0)), station(2, Vector(-80, -40, 0)), station(3, Vector(-60, 0, 0)) })
+outside.comL = Vector(200, 0, 5)
+
+local views = {
+	{},
+	{ wheels = {}, base = 0 },
+	{ wheels = { 1 }, base = 9 },
+	{ wheels = { 1, 2 }, base = 9, error = "Not enough distinct wheel positions to level the hull." },
+	full, line2, outside,
+}
+
+local function runAll(FX, label)
+	local function frame(v)
+		T = T + 0.016
+		hooks["HUDPaint/SmarterSuspensionFX"]()
+		hooks["HUDPaint/SmarterSuspensionFX_World2D"]()
+		hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+		hooks["Think/SmarterSuspensionFX"]()
+		FX.ToolScreen(256, 256)
+		if v.base then FX.DrawHUD(v) FX.DrawLabels(v) end
+	end
+	for _, v in ipairs(views) do
+		FX.SetView(v)
+		for _ = 1, 40 do frame(v) end
+	end
+	FX.SetView(full)
+	FX.Notify("Suspension built: 4 wheels, 16 constraints (0 old wheel links replaced).", 4)
+	FX.Notify("You do not own every selected prop.", 1)
+	FX.Notify("A hint that is quite long and must wrap onto a second line inside the toast panel ok.", 3)
+	FX.Notify("Plain note", 0)
+	for _ = 1, 700 do frame(full) end -- past banner, toast and bounce lifetimes
+	assert(#FX.toasts == 0, label .. ": toasts should expire")
+	assert(#FX.pulses == 0, label .. ": pulses should expire")
+	-- Menu: header, preview painter, section bar.
+	FX.Header({ AddItem = function() end })
+	FX.Section({ AddItem = function() end }, "01", "Ride")
+	for _, p in ipairs(panels) do if p.Paint then p.Paint(p, 330, 132) p.Paint(p, 330, 34) end end
+	-- Geometry sits exactly where Build puts it: spring anchor = centre + travel * spring length,
+	-- arm anchor = centre + (arm * side + right) * R / sqrt 2.
+	FX.SetView(full)
+	T = T + 1
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	local rig, n = FX.Rig()
+	assert(n == #full.stations * 5, label .. ": five lines per wheel, got " .. n)
+	local sp = rig[1]
+	assert(sp.kind == "spring" and sp.a.x == -80 and sp.a.y == 40 and math.abs(sp.b.z - 100) < 1e-9, label .. ": spring endpoints")
+	local k = math.min(1000 / math.sqrt(2), 45)
+	local arm = rig[2]
+	assert(arm.kind == "arm" and math.abs(arm.b.x - (-80 - k)) < 1e-6 and math.abs(arm.b.y - (40 + k)) < 1e-6, label .. ": arm anchor")
+	assert(rig[5].kind == "travel" and math.abs(rig[5].b.z - 12) < 1e-9, label .. ": design bump height")
+	assert(math.abs(rig[10].b.z - 14) < 1e-9 and math.abs(rig[10].a.z + 22) < 1e-9, label .. ": real stops on wheel 2")
+	-- Idle: only the five spring beams are drawn; nothing else until you aim at a wheel.
+	EYE_IDX = 99
+	FX.DrawLabels(full)
+	local b0 = calls["render.DrawBeam"]
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	assert(calls["render.DrawBeam"] - b0 == #full.stations, label .. ": idle view must draw springs only, got " .. (calls["render.DrawBeam"] - b0))
+	-- Aim at wheel 2's body: its arms (2), axle (1) and travel (line + 2 caps) appear as well, nothing else.
+	EYE_IDX = 2
+	FX.DrawLabels(full)
+	assert(FX.hoverStation == 2, label .. ": aiming at the wheel selects it")
+	b0 = calls["render.DrawBeam"]
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	assert(calls["render.DrawBeam"] - b0 == #full.stations + 6, label .. ": aimed wheel adds 6 beams, got " .. (calls["render.DrawBeam"] - b0))
+	-- The centre-of-mass reticle shows only while aiming at the baseplate.
+	EYE_IDX = 9
+	FX.DrawLabels(full)
+	assert(FX.baseHover, label .. ": aiming at the baseplate")
+	local l1 = calls["surface.DrawLine"]
+	hooks["HUDPaint/SmarterSuspensionFX_World2D"]()
+	local withReticle = calls["surface.DrawLine"] - l1
+	FX.baseHover = false -- same frame, same aim, but not on the baseplate: only the reticle may differ
+	l1 = calls["surface.DrawLine"]
+	hooks["HUDPaint/SmarterSuspensionFX_World2D"]()
+	assert(withReticle > calls["surface.DrawLine"] - l1, label .. ": reticle draws only when aiming at the baseplate")
+	EYE_IDX = 3
+	-- Aiming at a line selects it; away from every line selects nothing.
+	local aim = plan({ station(1, Vector(0, 0, 0)), station(2, Vector(300, 300, 0)) })
+	FX.SetView(aim)
+	T = T + 1
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	FX.DrawLabels(aim)
+	assert(FX.hover and FX.Rig()[FX.hover].st == 1, label .. ": crosshair on wheel 1 should select its line")
+	local away = plan({ station(1, Vector(400, 400, 0)), station(2, Vector(-400, 400, 0)) })
+	FX.SetView(away)
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	FX.DrawLabels(away)
+	assert(FX.hover == nil, label .. ": nothing under the crosshair")
+	-- "Show the constraint lines" off: lines go, selection glow and click effects stay.
+	convars.show_geometry = 0
+	FX.SetView(full)
+	local l0 = calls["surface.DrawLine"]
+	FX.Built("test")
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	hooks["HUDPaint/SmarterSuspensionFX_World2D"]()
+	assert(select(2, FX.Rig()) == 0, label .. ": no rig when lines are off")
+	assert(#FX.pulses > 0 and calls["surface.DrawLine"] > l0, label .. ": click effects must stay on (2D rings)")
+	T = T + 10 -- let the click rings expire so only the brackets can account for new drawing
+	hooks["HUDPaint/SmarterSuspensionFX_World2D"]()
+	local l0b = calls["surface.DrawLine"]
+	hooks["HUDPaint/SmarterSuspensionFX_World2D"]()
+	assert(calls["surface.DrawLine"] - l0b >= 24 * (1 + #full.wheels), label .. ": selection brackets (24 edge ticks each) must stay on when lines are off")
+	convars.show_geometry = nil
+	-- Crosshair: the stock one is hidden while the tool is out, ours draws 4 ticks (shadow + colour = 8 bars).
+	assert(hooks["HUDShouldDraw/SmarterSuspensionFX_Crosshair"]("CHudCrosshair") == false, label .. ": stock crosshair hidden")
+	assert(hooks["HUDShouldDraw/SmarterSuspensionFX_Crosshair"]("CHudHealth") == nil, label .. ": other HUD parts untouched")
+	T = T + 10
+	local r0 = calls["surface.DrawRect"]
+	hooks["HUDPaint/SmarterSuspensionFX_World2D"]()
+	assert(calls["surface.DrawRect"] - r0 >= 8, label .. ": crosshair draws")
+	convars.crosshair = 0
+	assert(hooks["HUDShouldDraw/SmarterSuspensionFX_Crosshair"]("CHudCrosshair") == nil, label .. ": stock crosshair returns when ours is off")
+	convars.crosshair = nil
+	-- Menu controls: HEV slider, check, button, note (paint, drag, click, reset, re-layout).
+	local pn = #panels
+	local cp = { AddItem = noop }
+	FX.Slider(cp, "Bounce frequency (Hz)", "smarter_suspension_frequency", 0.5, 4, 2)
+	FX.Check(cp, "Equal spring constants (instead of equal bounce rate) and a label long enough to wrap", "smarter_suspension_nocollide")
+	FX.Button(cp, "Build suspension", "smarter_suspension_build", true)
+	FX.Note(cp, "Lower = softer and floatier, higher = firmer with less lean. 1.3-1.8 suits most tanks.")
+	local sl, ck, bt, nt = panels[pn + 1], panels[pn + 2], panels[pn + 3], panels[pn + 4]
+	for _, p in ipairs({ sl, ck, bt, nt }) do
+		if p.PerformLayout then p:PerformLayout() end
+		p.Paint(p, 330, p:GetTall())
+	end
+	assert(ck:GetTall() > 24 and nt:GetTall() > 20, label .. ": check and note grow to fit wrapped text")
+	sl:OnMousePressed(MOUSE_LEFT) -- cursor at x=120 of 330 -> (110/310) of 0.5..4 = 1.74
+	assert(lastCmd and lastCmd[1] == "smarter_suspension_frequency" and lastCmd[2] == "1.74", label .. ": slider sets the convar, got " .. tostring(lastCmd and lastCmd[2]))
+	sl:OnMouseReleased()
+	sl:OnMousePressed(MOUSE_RIGHT)
+	assert(lastCmd[2] == "1", label .. ": right click resets to the default")
+	ck:OnMousePressed(MOUSE_LEFT)
+	assert(lastCmd[1] == "smarter_suspension_nocollide" and lastCmd[2] == "0", label .. ": check toggles (was on -> off)")
+	bt:OnMousePressed(MOUSE_LEFT)
+	assert(lastCmd[1] == "smarter_suspension_build", label .. ": button runs its command")
+	-- Ghosts are cleaned up once the tool stops drawing them.
+	T = T + 5
+	hooks["Think/SmarterSuspensionFX"]()
+	assert(next(FX.ghosts) == nil, label .. ": ghost models should be removed")
+end
+
+-- 1) scheme HUD fonts present, 2) absent (fallback fonts), 3) ghosts + sounds off
+runAll(load(), "scheme fonts")
+schemeFonts = {}
+fonts = {}
+runAll(load(), "fallback fonts")
+convars.show_ghosts, convars.sounds = 0, 0
+fonts = {}
+runAll(load(), "ghosts/sounds off")
+print(("fx smoke ok: %d beams, %d bracket bars, %d ghost draws, %d rounded boxes"):format(
+	calls["render.DrawBeam"], calls["surface.DrawRect"], calls.DrawModel, calls["RoundedBox"]))
