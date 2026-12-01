@@ -46,7 +46,7 @@ settings you are dragging, with what you will feel written underneath.
 - Springs turn from amber to red as they squash, and their coils bunch up.
 - **SPRINGS / SETTLES / LEAN / DIVE** say it in words: `MEDIUM`, `ONE BOUNCE`, `FLAT`.
 - **TIPS AT** says how hard a push has to be to roll the whole vehicle over its wheels.
-- Click a tab to hold that scene. *Still pictures* in Display freezes it.
+- Click a tab to hold that scene. *Still pictures* in Display (advanced menu) freezes it.
 - Every slider says what its value does as you drag it.
 
 </td>
@@ -191,7 +191,8 @@ sprung centre of mass. Spring `k = m (2 pi f)^2`, damping `c = 2 zeta sqrt(k m)`
 All settings are in the tool menu, under the motion preview (see [See it move](#see-it-move)). Each slider shows what
 its value will do as you drag it. Right click any slider to reset it.
 
-**The menu starts simple: three sliders.**
+**The menu starts simple:** the preview, Build and Remove, three sliders and the Wheels choice. No paragraphs to read:
+every slider says what its value does as you drag it. Everything else is under **Show every setting**.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -202,12 +203,13 @@ its value will do as you drag it. Right click any slider to reset it.
 You pick the feel; the tool works out the springs. Firmness sets how far the hull may lean in a hard turn, and the
 bounce frequency that gives that lean is solved from **your** vehicle's weight, height and wheel spread: a low, wide
 tank gets softer springs than a tall, narrow one for the same feel. Firmness 50 gives about 3 Hz on a typical heavy
-tank. Damping is 0.45 (capped on light wheels), wheels travel straight up and down, and the spring is sized to fit.
+tank. Damping is 0.45 (capped on light wheels), wheels travel straight up and down unless you set a Travel angle, and the
+spring is sized to fit.
 The front/rear balance is automatic too: the rear is made as firm as it can be without costing ride (an extra bounce,
 more dive), because a firmer rear stops a tracked vehicle turning sooner when you let go of the steering.
 
 Under them, **Wheels** picks Tank (each wheel on its own), Tank with each side linked, or Car (no axle bearings); see
-[What it builds](#what-it-builds). It also holds the optional **Wheel mass** slider (both menus), a hull to wheel
+[What it builds](#what-it-builds). In the advanced menu it also holds the optional **Wheel mass** slider, a hull to wheel
 ratio r:
 
 | Wheel mass (hull to wheel ratio) | What happens on build |
@@ -236,7 +238,7 @@ tool registers when no weight tool has.
 | Set travel angle from bump height | off | Derives the angle from the bump height and wheel radius |
 | Design bump height | 12 | Bump the angle is designed for |
 | Wheel radius | 0 (auto) | Override the measured radius |
-| Ride height offset | 0 | Raise (+) or lower (-) the hull from where you built it |
+| Ride height | 0 | Raise (+) or lower (-) the hull from where you built it |
 | Arm length | 1000 | Length of the invisible locating ropes; longer gives straighter travel |
 | Spring length | 100 | Length of the spring constraint |
 | Flip front / Swap axes | off | Fix the direction if the tool reads the hull sideways or backwards |
@@ -246,7 +248,7 @@ tool registers when no weight tool has.
 | Cap up travel at the mass centre | off | |
 | Droop | 0 (off) | Maximum down travel, adds one rope per wheel |
 | **Manual overrides** | | Spring constant, damping and preload for all wheels (0 or -1 = automatic) |
-| **Display** | | Lines, aim card, ghost wheels, sounds, Half-Life crosshair, still pictures instead of the moving preview, HUD size |
+| **Display** | | Advanced menu only. Lines, aim card, ghost wheels, sounds, Half-Life crosshair, still pictures instead of the moving preview, HUD size |
 
 ## Tuning
 

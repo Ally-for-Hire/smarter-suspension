@@ -1,6 +1,7 @@
 -- Headless check of the tool menu (run: luajit tests/test_stool_panel.lua from the repo root). Loads the stool's
--- client half with a recording stand-in for cl_fx.lua and checks both menus: simple (the default) shows only Firmness
--- and Ride height as ride controls, advanced shows every setting, and the checkbox rebuilds the panel in place.
+-- client half with a recording stand-in for cl_fx.lua and checks both menus: simple (the default) is the preview, Build,
+-- Firmness / Ride height / Travel angle and the wheel choice with one line of text; advanced shows every setting, and
+-- the checkbox rebuilds the panel in place.
 local Mo = dofile("lua/smarter_suspension/motion.lua")
 
 local cv = { smarter_suspension_advanced = 0, smarter_suspension_show_labels = 1 }
@@ -40,14 +41,20 @@ end
 for _, k in ipairs({ "advanced", "firmness", "frequency", "ride_offset" }) do ok(TOOL.ClientConVar[k] ~= nil, "convar " .. k) end
 ok(TOOL.ClientConVar.advanced == "0" and TOOL.ClientConVar.firmness == "50", "menu starts simple, balanced")
 
--- simple: three ride sliders, the optional wheel-mass ratio (Wheels), the HUD size display slider, no Hz anywhere
+-- simple: show, don't tell. Three ride sliders (each describes itself live), one line of steps, no Hz anywhere
 log = {}
 TOOL.BuildCPanel(panel)
 local simple = sliders()
-ok(#simple == 5 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
-	and simple[3][3] == "smarter_suspension_travel_angle" and simple[4][3] == "smarter_suspension_wheel_ratio"
-	and simple[5][3] == "smarter_suspension_ui_scale",
-	"simple menu: Firmness, Ride height, Travel angle, wheel mass ratio, HUD size")
+ok(#simple == 3 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
+	and simple[3][3] == "smarter_suspension_travel_angle", "simple menu: exactly Firmness, Ride height, Travel angle")
+local notes, buttons, displayBox = 0, 0, false
+for _, e in ipairs(log) do
+	if e[1] == "note" then notes = notes + 1 end
+	if e[1] == "button" then buttons = buttons + 1 end
+	if e[1] == "check" and e[3] == "smarter_suspension_sounds" then displayBox = true end
+end
+ok(notes <= 1, ("simple menu has at most one line of text: %d notes"):format(notes))
+ok(buttons == 2 and not displayBox, "simple menu: Build and Remove only, no Display section")
 ok(TOOL.ClientConVar.wheel_ratio == "0", "wheel mass ratio starts off (keeps the wheels' own masses)")
 local hasBox = false
 for _, e in ipairs(log) do
@@ -66,7 +73,7 @@ local function wheelChoices()
 end
 local wc, said = wheelChoices()
 ok(wc[0] and wc[1] and wc[2] and wc[0]:find("Car") and wc[2]:find("linked"), "simple menu: car, tank and linked choices")
-ok(said, "simple menu says it builds a ball socket")
+ok(not said, "simple menu leaves the ball-socket explanation to the advanced menu")
 ok(TOOL.ClientConVar.axles == "1", "wheels default: tank bearings")
 -- the Firmness description is short, live and names the lean
 local say = simple[1][6]

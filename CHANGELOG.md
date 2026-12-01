@@ -2,9 +2,12 @@
 
 ## Unreleased
 
-- **Travel angle in the simple menu.** The simple menu now has Firmness, Ride height and Travel angle. Ride height and
-  travel angle are shared with the advanced menu, and a simple build now uses the travel angle (it used to be
-  forced to 0).
+- **A much shorter simple menu.** It now has the preview, Build and Remove, Firmness, Ride height, Travel angle
+  and the Wheels choice, with one line of text: every slider says what it does as you drag it. The ball-socket
+  explanation, the wheel mass ratio, Clear selection (Reload does it) and the Display settings moved to the
+  advanced menu, whose notes that only repeated a slider's own description are gone too.
+- **Travel angle in the simple menu.** Ride height and travel angle are shared with the advanced menu, and a simple
+  build now uses the travel angle (it used to be forced to 0).
 
 ## 1.5.1
 

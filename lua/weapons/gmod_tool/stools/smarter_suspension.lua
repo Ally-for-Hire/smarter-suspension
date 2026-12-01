@@ -387,102 +387,85 @@ if CLIENT then
 		return cp:Button(label, cvar, tostring(value))
 	end
 
-	-- What holds each wheel's angle. Shown in both menus: it changes which constraints get built.
-	local function wheels(cp, n)
+	-- What holds each wheel's angle. Both menus: it changes which constraints get built. The simple menu shows the bare
+	-- choices; the advanced one says what each builds and adds the wheel mass ratio.
+	local function wheels(cp, n, advanced)
 		section(cp, n, "Wheels")
-		choice(cp, "Tank: each wheel spins on its own", "smarter_suspension_axles", 1)
-		choice(cp, "Tank: each side spins together (linked wheels)", "smarter_suspension_axles", 2)
-		choice(cp, "Car: no axle bearings (I steer or axle them myself)", "smarter_suspension_axles", 0)
+		choice(cp, advanced and "Tank: each wheel spins on its own" or "Tank", "smarter_suspension_axles", 1)
+		choice(cp, advanced and "Tank: each side spins together (linked wheels)" or "Tank, linked sides", "smarter_suspension_axles", 2)
+		choice(cp, advanced and "Car: no axle bearings (I steer or axle them myself)" or "Car (your own steering)",
+			"smarter_suspension_axles", 0)
+		if not advanced then return end
 		note(cp, "Tank builds an axle bearing on every wheel: a ball socket to the baseplate that lets the wheel spin "
 			.. "and nothing else. Linked also ball-sockets each wheel to a hub wheel on its side (the middle one, or the "
 			.. "rearmost when the side has an even count), so the side turns as one: drive the hub. Going back from "
 			.. "linked to separate: press Remove first (links you made yourself are never touched by a Tank build). "
 			.. "Car skips the bearing, so your own steering or axle constraints must hold the wheel upright.")
 		rideSlider(cp, "Wheel mass: hull to wheel ratio (0 = keep)", "wheel_ratio", 0, 10, 1)
-		note(cp, "0 keeps the masses your wheels have. Above 0 the build sets every wheel to the hull's weight per wheel "
-			.. "divided by this. About 2 to 2.5 is the sweet spot: lighter wheels (higher numbers) have their damping cut "
-			.. "so they do not shake, and chatter above 5; heavier ones (below 1) let bumps shove the hull. Undo puts "
-			.. "the old masses back.")
+		note(cp, "About 2 to 2.5 is the sweet spot: lighter wheels chatter above 5, heavier ones (below 1) let bumps "
+			.. "shove the hull. Undo puts the old masses back.")
 	end
 
-	-- Two menus. Simple (the default): Firmness, Ride height and Travel angle; the tool works out the rest from the vehicle.
-	-- Advanced: every setting. Ticking the box rebuilds the panel in place.
+	-- Two menus. Simple (the default): the preview, Build, three ride sliders and the wheel choice; every slider says
+	-- what it does live, so there is no text to read. Advanced: every setting. Ticking the box rebuilds the panel.
 	function TOOL.BuildCPanel(cp)
 		if fx() then fx().Header(cp) end
 		local cv = GetConVar("smarter_suspension_advanced")
-		local advanced = cv and cv:GetBool()
+		if not (cv and cv:GetBool()) then
+			note(cp, "Right click the baseplate, left click the wheels, press Build.")
+			button(cp, "Build suspension", "smarter_suspension_build", true)
+			button(cp, "Remove suspension from selected wheels", "smarter_suspension_remove")
+			section(cp, "01", "Ride")
+			rideSlider(cp, "Firmness", "firmness", 0, 100, 0)
+			rideSlider(cp, "Ride height", "ride_offset", -20, 20, 1)
+			rideSlider(cp, "Travel angle (deg)", "travel_angle", 0, 45, 1)
+			wheels(cp, "02", false)
+			check(cp, "Show every setting (advanced)", "smarter_suspension_advanced")
+			return
+		end
+
 		note(cp, "Builds on every wheel: an axle bearing (a ball socket to the baseplate, so the wheel can only spin), "
 			.. "2 locating ropes and 1 spring. Tank builds replace any other constraints between those wheels and the "
-			.. "baseplate (no-collides stay). Car wheels with their own steering: pick Car under Wheels, which skips "
-			.. "the bearing and keeps your constraints.")
-		if advanced then
-			note(cp, "1. Right click the baseplate.  2. Left click every wheel.  3. Press Build (or E + right click).\n"
-				.. "Place the wheels exactly where you want them first: the suspension holds that ride height. "
-				.. "Mass is read from everything physically constrained to the baseplate; parented props are ignored. "
-				.. "Dupe with AdvDupe2 to keep preload.")
-		else
-			note(cp, "1. Right click the baseplate.  2. Left click every wheel.  3. Press Build.\n"
-				.. "Put the wheels where you want them first: the suspension holds that height. Dupe with AdvDupe2.")
-		end
+			.. "baseplate (no-collides stay).")
+		note(cp, "1. Right click the baseplate.  2. Left click every wheel.  3. Press Build (or E + right click).\n"
+			.. "The suspension holds the height you built at. Mass is read from everything physically constrained to the "
+			.. "baseplate; parented props are ignored. Dupe with AdvDupe2 to keep preload.")
 		button(cp, "Build suspension", "smarter_suspension_build", true)
 		button(cp, "Remove suspension from selected wheels", "smarter_suspension_remove")
 		button(cp, "Clear selection", "smarter_suspension_clear")
 		check(cp, "Show every setting (advanced)", "smarter_suspension_advanced")
 
-		if not advanced then
-			section(cp, "01", "Ride")
-			rideSlider(cp, "Firmness", "firmness", 0, 100, 0)
-			note(cp, "Soft soaks up bumps but leans in turns; firm stays flat. 50 suits most maps; go softer (30-40) for "
-				.. "rough ground, firmer (60-80) for flat maps and aiming on the move. The springs, damping and front/rear "
-				.. "balance are worked out from your vehicle (rear a little firmer, so turns stop when you let go).")
-			rideSlider(cp, "Ride height", "ride_offset", -20, 20, 1)
-			note(cp, "Raise or lower the hull from where you built it.")
-			rideSlider(cp, "Travel angle (deg)", "travel_angle", 0, 45, 1)
-			note(cp, "0 moves the wheels straight up and down. Above 0 they rise backwards, like trailing arms, and ride "
-				.. "up kerbs and steps more easily. Shared with the advanced menu.")
-			wheels(cp, "02")
-			display(cp, "03")
-			return
-		end
-
 		section(cp, "01", "Ride")
 		rideSlider(cp, "Bounce frequency (Hz)", "frequency", 0.5, 6, 2)
-		note(cp, "How fast the hull bounces. Higher leans and dives less but rides harder. Watch LEAN and DIVE above.")
 		rideSlider(cp, "Damping ratio", "damping_ratio", 0.1, 1.5, 2)
-		note(cp, "How quickly a bounce dies out. Watch SETTLES above while you drag.")
 		rideSlider(cp, "Relative damping", "rdamping", 0, 1, 2)
 		rideSlider(cp, "Front stiffness bias", "bias", -0.5, 0.5, 2)
-		note(cp, "The hull stays level either way. A firmer front can calm a tank that turns in too eagerly.")
 		check(cp, "Equal spring constants (instead of equal bounce rate)", "smarter_suspension_equal_stiffness")
 		note(cp, "Off: every wheel bounces at the same rate. On: same spring everywhere, preload follows the load.")
 
-		wheels(cp, "02")
+		wheels(cp, "02", true)
 
 		section(cp, "03", "Geometry")
+		rideSlider(cp, "Ride height", "ride_offset", -20, 20, 1)
 		rideSlider(cp, "Travel angle (deg)", "travel_angle", 0, 45, 1)
-		note(cp, "Wheels that rise backwards ride up kerbs and steps more easily.")
 		check(cp, "Set travel angle from bump height", "smarter_suspension_auto_angle")
 		rideSlider(cp, "Design bump height", "bump_height", 0, 40, 1)
 		rideSlider(cp, "Wheel radius (0 = auto)", "radius", 0, 200, 1)
-		rideSlider(cp, "Ride height offset", "ride_offset", -20, 20, 1)
 		rideSlider(cp, "Arm length", "arm_length", 100, 3000, 0)
-		note(cp, "The two invisible ropes that hold each wheel in place. 1000 is tested.")
 		rideSlider(cp, "Spring length", "spring_length", 20, 400, 0)
 		check(cp, "Flip front direction", "smarter_suspension_flip_front")
 		check(cp, "Swap forward/side axes (if the yellow arrow points sideways)", "smarter_suspension_swap_axes")
 		note(cp, "Use these two only if the arrow on the baseplate points the wrong way.")
 		check(cp, "No-collide wheels with baseplate and each other", "smarter_suspension_nocollide")
-		note(cp, "Keeps wheels from snagging on the hull or rubbing on each other (rubbing wheels tilt a hull with a travel angle). Leave it on unless wheels must touch the hull.")
+		note(cp, "Leave on unless wheels must touch the hull: rubbing wheels snag and tilt a hull with a travel angle.")
 
 		section(cp, "04", "Travel limits (+1 rope each)")
 		rideSlider(cp, "Bump stop: max up travel (0 = off)", "up_limit", 0, 100, 1)
 		check(cp, "Cap up travel at the baseplate's mass centre", "smarter_suspension_cap_com")
-		note(cp, "Stops wheels rising past the hull's centre of mass, so it cannot sit on its belly.")
 		rideSlider(cp, "Droop: max down travel (0 = off)", "droop_limit", 0, 100, 1)
 		note(cp, "Limits only stop the extremes; they do not change how the ride feels in between.")
 
 		section(cp, "05", "Manual overrides (all wheels)")
-		note(cp, "Leave these on auto unless you know the exact numbers you want.")
 		rideSlider(cp, "Spring constant (0 = auto)", "override_constant", 0, 200000, 0)
 		rideSlider(cp, "Damping (0 = auto)", "override_damping", 0, 30000, 0)
 		rideSlider(cp, "Preload (-1 = auto)", "override_preload", -1, 50, 1)
