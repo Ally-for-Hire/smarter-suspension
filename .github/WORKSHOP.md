@@ -32,7 +32,10 @@
 ## Later
 
 - **"Steam login failed":** the saved login expired or was signed out. Run `tools/workshop_login.ps1` again.
-- **Title, description and icon** are only sent when the item is created; edit them on the Workshop page after that.
+- **Title, description and preview** come from `docs/workshop_title.txt`, `docs/workshop_description.txt` and
+  `docs/images/workshop_icon.gif` on every upload: edit those files, not the Workshop page (page edits are
+  overwritten). Workshop search matches title words far more than the description, so keep the words people search
+  for (suspension, tool, tank, car, vehicle) in the title.
 - **Tags:** SteamCMD cannot set them, so a new item starts untagged and missing from the Workshop's addon filters
   (gmpublish will not touch an untagged item either). Once, with Steam open and signed in as the owner, run
   `python tools/workshop_tags.py`: it sets `Addon`, the `addon.json` type and tags through the Steam API that ships with

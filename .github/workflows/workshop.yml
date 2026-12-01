@@ -183,16 +183,19 @@ jobs:
               ("publishedfileid", os.environ["ITEM_ID"]),
               ("changenote", note or "Update"),
           ]
+          # The page comes from the repo on every upload (edits made on the Workshop page itself are overwritten).
+          # Workshop search matches title words, so the title carries the words people search for.
+          def read(*parts):
+              with open(os.path.join(ws, *parts), encoding="utf-8") as f:
+                  return f.read().strip()
+          fields += [
+              ("title", read("docs", "workshop_title.txt")),
+              ("description", read("docs", "workshop_description.txt")),
+              ("previewfile", os.path.join(ws, "docs", "images", "workshop_icon.gif")),
+          ]
           if os.environ["CREATE"] == "true":
               vis = {"public": "0", "friends_only": "1", "private": "2", "unlisted": "3"}[os.environ["VISIBILITY"]]
-              with open(os.path.join(ws, "docs", "workshop_description.txt"), encoding="utf-8") as f:
-                  description = f.read().strip()
-              fields += [
-                  ("title", "Smarter Suspension - One-Click Tank & Car Suspension"),
-                  ("description", description),
-                  ("previewfile", os.path.join(ws, "docs", "images", "workshop_icon.gif")),
-                  ("visibility", vis),
-              ]
+              fields.append(("visibility", vis))
           body = "\n".join('\t"%s" "%s"' % (k, vdf(v)) for k, v in fields)
           path = os.path.join(os.environ["RUNNER_TEMP"], "item.vdf")
           with open(path, "w", encoding="utf-8") as f:
