@@ -320,6 +320,8 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 - `python tools/make_art.py` redraws every image and animation in `docs/images` (needs Pillow, Trebuchet MS and
   LuaJIT; the animations run the tool's own `motion.lua`).
 - [`DESIGN.md`](DESIGN.md) lists the visual rules.
+- Publishing a GitHub release also uploads the addon to the Steam Workshop ([`.github/workflows/workshop.yml`](.github/workflows/workshop.yml));
+  setup and manual runs in [`.github/WORKSHOP.md`](.github/WORKSHOP.md).
 
 ## License
 

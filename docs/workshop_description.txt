@@ -1,0 +1,26 @@
+[h1]Smarter Suspension[/h1]
+
+A toolgun mode for building suspension. Put your wheels exactly where you want them, click the baseplate, click
+the wheels, and deploy. The tool reads the real masses of your contraption and builds a level, damped suspension
+that holds that exact ride height, with the fewest constraints.
+
+[h2]Features[/h2]
+[list]
+[*][b]Two sliders.[/b] Firmness and Ride height; the tool solves the springs, damping and front/rear balance for your build. Tick [i]Show every setting[/i] for full control.
+[*][b]Reads real masses.[/b] Everything physically constrained to the baseplate counts; each wheel's load is split around the true centre of mass.
+[*][b]Holds your ride height.[/b] Springs are preloaded so the hull settles where you built it, level.
+[*][b]Tanks or cars.[/b] Link each side's wheels so they spin together like a track, or skip the axle bearings for car wheels that steer.
+[*][b]Optional wheel masses.[/b] Set every wheel's mass from a hull to wheel ratio, or keep your own.
+[*][b]See it before you build.[/b] A live animation of your vehicle on your settings, with the result in plain words.
+[*][b]Stable by design.[/b] Damping is capped below the point where VPhysics shakes light wheels, and the HUD tells you when.
+[*]AdvDupe2 restores axles and preload on paste, rotated pastes included.
+[/list]
+
+[h2]How to use[/h2]
+[olist]
+[*]Right click the baseplate.
+[*]Left click each wheel.
+[*]Hold E and right click to build. Rebuild the same way after changing settings.
+[/olist]
+
+Full guide, settings, tuning tips and troubleshooting: [url=https://github.com/Ally-for-Hire/smarter-suspension]github.com/Ally-for-Hire/smarter-suspension[/url]

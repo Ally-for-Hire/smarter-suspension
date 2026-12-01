@@ -1,6 +1,6 @@
 """Draws the README and Workshop art for Smarter Suspension in the tool's own HL2 / HEV style.
 
-    python tools/make_art.py            -> docs/images/*.png, docs/images/*.gif and dist/icon.jpg
+    python tools/make_art.py            -> docs/images/*.png, docs/images/*.gif and docs/images/workshop_icon.jpg (Workshop preview)
 
 Needs Pillow, the Trebuchet MS font (ships with Windows; pass --fonts DIR elsewhere) and LuaJIT on PATH: the
 animations run lua/smarter_suspension/motion.lua (the exact model behind the in-game preview) through
@@ -582,7 +582,7 @@ def main():
     a = ap.parse_args()
     img = os.path.join(ROOT, "docs", "images")
     logo(a.fonts, os.path.join(img, "logo.png"), "PNG")
-    logo(a.fonts, os.path.join(ROOT, "dist", "icon.jpg"), "JPEG")
+    logo(a.fonts, os.path.join(ROOT, "docs", "images", "workshop_icon.jpg"), "JPEG")
     banner(a.fonts, os.path.join(img, "banner.png"))
     steps(a.fonts, os.path.join(img, "steps.png"))
     install(a.fonts, os.path.join(img, "install.png"))

@@ -1,0 +1,238 @@
+# Uploads the addon to the Steam Workshop. Setup and how it works: .github/WORKSHOP.md
+#   * Every published GitHub release updates the Workshop item, with the release notes as the change note.
+#   * "Run workflow" by hand re-uploads the current main. Tick "create" once to make the Workshop item: the new item's
+#     ID is committed to .github/workshop_id, and every later run updates that item (never a second one).
+# Only Valve's SteamCMD and fastgmad (pinned release) see the Steam login, which comes from the STEAM_USERNAME and
+# STEAM_VDF repository secrets (tools/workshop_login.ps1 makes them).
+name: Workshop upload
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      create:
+        description: "No Workshop item yet: create it (ignored once .github/workshop_id exists)"
+        type: boolean
+        default: false
+      visibility:
+        description: "Visibility of a newly created item"
+        type: choice
+        options: [public, unlisted, friends_only, private]
+        default: public
+      changelog:
+        description: "Change note (empty: the latest release's notes)"
+        type: string
+        default: ""
+
+concurrency:
+  group: workshop-upload
+  cancel-in-progress: false
+
+permissions:
+  contents: write # only to commit .github/workshop_id after creating the item
+
+env:
+  FASTGMAD_VERSION: v0.2.1
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick the Workshop item
+        id: item
+        env:
+          EVENT: ${{ github.event_name }}
+          CREATE: ${{ inputs.create }}
+        run: |
+          if [ -s .github/workshop_id ]; then
+            id=$(tr -dc '0-9' < .github/workshop_id)
+            echo "Updating Workshop item $id"
+            echo "id=$id" >> "$GITHUB_OUTPUT"
+            echo "create=false" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = "workflow_dispatch" ] && [ "$CREATE" = "true" ]; then
+            echo "Creating a new Workshop item"
+            echo "id=0" >> "$GITHUB_OUTPUT"
+            echo "create=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No Workshop item yet (.github/workshop_id is missing). Run this workflow by hand with 'create' ticked once."
+            exit 1
+          fi
+
+      - name: Check the Steam login secrets
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_VDF: ${{ secrets.STEAM_VDF }}
+        run: |
+          if [ -z "$STEAM_USERNAME" ] || [ -z "$STEAM_VDF" ]; then
+            echo "::error::Set the STEAM_USERNAME and STEAM_VDF repository secrets first (run tools/workshop_login.ps1)."
+            exit 1
+          fi
+
+      - name: Pack the addon (addon.json + lua, as in the release zip)
+        run: |
+          stage="$RUNNER_TEMP/stage/smarter_suspension"
+          mkdir -p "$stage" "$RUNNER_TEMP/content" "$RUNNER_TEMP/fastgmad"
+          git archive HEAD addon.json lua | tar -x -C "$stage"
+          curl -fsSL -o "$RUNNER_TEMP/fastgmad.zip" \
+            "https://github.com/WilliamVenner/fastgmad/releases/download/$FASTGMAD_VERSION/fastgmad_linux.zip"
+          unzip -q -o "$RUNNER_TEMP/fastgmad.zip" -d "$RUNNER_TEMP/fastgmad"
+          fastgmad=$(find "$RUNNER_TEMP/fastgmad" -type f -name fastgmad | head -n 1)
+          chmod +x "$fastgmad"
+          "$fastgmad" create -warninvalid -folder "$stage" -out "$RUNNER_TEMP/content/smarter_suspension.gma"
+          ls -l "$RUNNER_TEMP/content"
+
+      - name: Install SteamCMD
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lib32gcc-s1 > /dev/null
+          mkdir -p "$RUNNER_TEMP/steamcmd"
+          curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C "$RUNNER_TEMP/steamcmd"
+          # the first run updates SteamCMD itself; exit code 7 is its normal "updated, quit" code
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" +quit || [ $? -eq 7 ]
+
+      - name: Log in to Steam with the saved login
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_VDF: ${{ secrets.STEAM_VDF }}
+        run: |
+          for dir in "$RUNNER_TEMP/steamcmd/config" "$HOME/Steam/config"; do
+            mkdir -p "$dir"
+            printf '%s' "$STEAM_VDF" | base64 -d > "$dir/config.vdf"
+          done
+          set +e
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" +@ShutdownOnFailedCommand 1 +login "$STEAM_USERNAME" +quit | tee "$RUNNER_TEMP/login.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          if { [ "$code" -ne 0 ] && [ "$code" -ne 7 ]; } || grep -qiE "FAILED|Login Failure|Cached credentials not found" "$RUNNER_TEMP/login.log"; then
+            echo "::error::Steam login failed (exit $code). The saved login may have expired: run tools/workshop_login.ps1 again."
+            exit 1
+          fi
+
+      - name: Write the Workshop item file
+        env:
+          ITEM_ID: ${{ steps.item.outputs.id }}
+          CREATE: ${{ steps.item.outputs.create }}
+          VISIBILITY: ${{ inputs.visibility || 'public' }}
+          RELEASE_NOTES: ${{ github.event.release.body }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_CHANGELOG: ${{ inputs.changelog }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$RELEASE_NOTES" ] && [ -z "$INPUT_CHANGELOG" ]; then
+            # a manual run without a note: the latest release's notes
+            RELEASE_TAG=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
+            RELEASE_NOTES=$(gh release view --json body -q .body 2>/dev/null || true)
+          fi
+          export RELEASE_TAG RELEASE_NOTES
+          python3 - <<'PY'
+          import os, re
+
+          def vdf(s):
+              # SteamCMD reads item files without escapes: a value ends at the next double quote
+              return re.sub(r'"([^"\n]*)"', "\u201c\\1\u201d", s).replace('"', "\u201d")
+
+          def bbcode(md):
+              # Release notes are hard-wrapped Markdown: rejoin wrapped lines into paragraphs and "- " bullets, drop
+              # images and the GitHub-only install paragraph, and turn bold, code and links into Steam BBCode.
+              blocks, cur = [], None
+              for line in md.replace("\r", "").split("\n"):
+                  s = line.strip()
+                  if not s or s.startswith("!["):
+                      cur = None
+                      continue
+                  if s.startswith("- ") or cur is None:
+                      cur = [s]
+                      blocks.append(cur)
+                  else:
+                      cur.append(s)
+              out = []
+              for b in blocks:
+                  text = " ".join(b)
+                  if text.startswith("**Install:**"):
+                      continue
+                  text = re.sub(r"\*\*(.+?)\*\*", r"[b]\1[/b]", text)
+                  text = re.sub(r"`([^`]+)`", r"\1", text)
+                  text = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"[url=\2]\1[/url]", text)
+                  out.append("• " + text[2:] if text.startswith("- ") else text)
+              return "\n\n".join(out).strip()
+
+          note = os.environ.get("INPUT_CHANGELOG") or bbcode(os.environ.get("RELEASE_NOTES", ""))
+          tag = os.environ.get("RELEASE_TAG", "")
+          if tag and not os.environ.get("INPUT_CHANGELOG"):
+              note = (tag + "\n\n" + note).strip()
+          ws = os.environ["GITHUB_WORKSPACE"]
+          fields = [
+              ("appid", "4000"),
+              ("contentfolder", os.path.join(os.environ["RUNNER_TEMP"], "content")),
+              ("publishedfileid", os.environ["ITEM_ID"]),
+              ("changenote", note or "Update"),
+          ]
+          if os.environ["CREATE"] == "true":
+              vis = {"public": "0", "friends_only": "1", "private": "2", "unlisted": "3"}[os.environ["VISIBILITY"]]
+              with open(os.path.join(ws, "docs", "workshop_description.txt"), encoding="utf-8") as f:
+                  description = f.read().strip()
+              fields += [
+                  ("title", "Smarter Suspension"),
+                  ("description", description),
+                  ("previewfile", os.path.join(ws, "docs", "images", "workshop_icon.jpg")),
+                  ("visibility", vis),
+              ]
+          body = "\n".join('\t"%s" "%s"' % (k, vdf(v)) for k, v in fields)
+          path = os.path.join(os.environ["RUNNER_TEMP"], "item.vdf")
+          with open(path, "w", encoding="utf-8") as f:
+              f.write('"workshopitem"\n{\n' + body + "\n}\n")
+          print(open(path, encoding="utf-8").read())
+          PY
+
+      - name: Upload to the Workshop
+        id: upload
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          ITEM_ID: ${{ steps.item.outputs.id }}
+        run: |
+          set +e
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" +@ShutdownOnFailedCommand 1 +login "$STEAM_USERNAME" \
+            +workshop_build_item "$RUNNER_TEMP/item.vdf" +quit | tee "$RUNNER_TEMP/upload.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          if { [ "$code" -ne 0 ] && [ "$code" -ne 7 ]; } || grep -qiE "^ERROR|FAILED" "$RUNNER_TEMP/upload.log"; then
+            echo "::error::Workshop upload failed (exit $code); see the log above."
+            exit 1
+          fi
+          # SteamCMD writes a new item's ID back into the item file
+          id=$(grep -oiE '"publishedfileid"[[:space:]]+"[0-9]+"' "$RUNNER_TEMP/item.vdf" | grep -oE '[0-9]+' | tail -n 1)
+          [ -n "$id" ] && [ "$id" != "0" ] || id="$ITEM_ID"
+          if [ -z "$id" ] || [ "$id" = "0" ]; then
+            echo "::error::SteamCMD reported no Workshop item ID."
+            exit 1
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          url="https://steamcommunity.com/sharedfiles/filedetails/?id=$id"
+          echo "Uploaded: $url"
+          echo "### Workshop upload done: [$id]($url)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remember the new item
+        if: steps.item.outputs.create == 'true'
+        env:
+          ITEM: ${{ steps.upload.outputs.id }}
+        run: |
+          echo "$ITEM" > .github/workshop_id
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add .github/workshop_id
+          git commit -m "Workshop item $ITEM"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+          {
+            echo ""
+            echo "New item created and its ID committed to .github/workshop_id; releases now update it."
+            echo "If the page says it is hidden, accept the Steam Workshop agreement once at"
+            echo "https://steamcommunity.com/sharedfiles/workshoplegalagreement"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Forget the Steam login
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/steamcmd/config" "$HOME/Steam" "$HOME/.steam"

@@ -1,0 +1,35 @@
+# Steam Workshop upload
+
+`.github/workflows/workshop.yml` packs the addon (`addon.json` and `lua/`, the same files as the release zip) into a
+`.gma` with [fastgmad](https://github.com/WilliamVenner/fastgmad) and uploads it with Valve's SteamCMD.
+
+- **Every published GitHub release** updates the Workshop item. The release notes become the Workshop change note.
+- **Actions > Workshop upload > Run workflow** re-uploads `main` by hand, with an optional change note.
+- Plain pushes do not upload, so README and test commits do not send update notices to subscribers.
+
+## One-time setup
+
+1. **Save a Steam login as repository secrets.** On your own PC, in the repository folder, with the
+   [GitHub CLI](https://cli.github.com/) signed in:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File tools/workshop_login.ps1 -SteamUser <your steam login name>
+   ```
+
+   It starts SteamCMD in a temporary folder; you type your password and Steam Guard code into SteamCMD. It then
+   stores `STEAM_USERNAME` and `STEAM_VDF` (SteamCMD's saved login) as secrets and deletes the folder. Use the
+   account that should own the Workshop item, and one that owns Garry's Mod.
+2. **Create the Workshop item once:** Actions > Workshop upload > Run workflow, tick **create**, pick the
+   visibility. The run uploads with the title, `docs/workshop_description.txt` and `docs/images/workshop_icon.jpg`,
+   then commits the new item's ID to `.github/workshop_id`. From then on every run updates that item.
+3. If the new item shows as hidden, accept the
+   [Workshop legal agreement](https://steamcommunity.com/sharedfiles/workshoplegalagreement) once on that account.
+
+## Later
+
+- **"Steam login failed":** the saved login expired or was signed out. Run `tools/workshop_login.ps1` again.
+- **Title, description and icon** are only sent when the item is created; edit them on the Workshop page after that.
+  Tags come from `addon.json`.
+- **Moving to another existing item:** put its ID in `.github/workshop_id`.
+- The Steam login is only written into the runner's SteamCMD for the upload and deleted at the end of the job.
+  Anyone who can push to this repository or edit its workflows can use these secrets, so keep write access tight.
