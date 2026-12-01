@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0
 
 - **Heavy tanks get the springs they ask for.** A GMod Elastic gives at most 50000 of stiffness, whatever constant it
   is given (measured: 60000 and 150000 both act as 50000). Most real tanks need more, so they leaned and sagged more
