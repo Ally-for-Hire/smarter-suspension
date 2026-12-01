@@ -915,7 +915,7 @@ local function vehicleFromView(v)
 	local x0, x1, y0, y1, zs = 1e9, -1e9, 1e9, -1e9, 0
 	for i, s in ipairs(v.stations) do
 		local d = s.cL - v.comL
-		local st = { x = d:Dot(v.fwd), y = d:Dot(v.right), z = d:Dot(v.up), r = s.r or 20, k = s.k, c = s.c, m = s.m }
+		local st = { x = d:Dot(v.fwd), y = d:Dot(v.right), z = d:Dot(v.up), r = s.r or 20, k = s.k, c = s.c, m = s.m, wm = s.wm }
 		veh.stations[i] = st
 		hsum, rsum = hsum - st.z, rsum + st.r
 		x0, x1, y0, y1, zs = mmin(x0, st.x - st.r), mmax(x1, st.x + st.r), mmin(y0, st.y), mmax(y1, st.y), zs + st.z

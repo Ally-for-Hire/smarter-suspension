@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Lean matches the game better.** The lean model now counts the wheels' weight: they lean with the hull, so heavy
+  wheels add to the lean. Before, a vehicle with heavy wheels leaned noticeably more than the HUD and preview said,
+  and the simple menu picked springs that were too soft for it. Such vehicles now get firmer springs for the same
+  Firmness. Measured on a dedicated server: heavy wheels leaned 1.38 times as far as light ones (the model now says
+  1.47; before, 1.00).
 - If the Workshop copy and a copy in `garrysmod/addons` (a checkout or the GitHub zip) are both loaded, the console
   says so and how to keep one: their files would otherwise mix.
 

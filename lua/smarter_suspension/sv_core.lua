@@ -320,7 +320,7 @@ function SS.Plan(base, wheels, cfg)
 					overrideConstant = 0, overrideDamping = 0, overridePreload = -1 })
 				local veh = { mass = mass, h = 0, stations = {} }
 				for i, s in ipairs(p.stations) do
-					veh.stations[i] = { x = xs[i], y = ys[i], z = zs[i], r = radii[i], k = s.constant, m = s.mass,
+					veh.stations[i] = { x = xs[i], y = ys[i], z = zs[i], r = radii[i], k = s.constant, m = s.mass, wm = wms[i],
 						c = math_min(s.damping, 0.62 * wms[i] / math_max(tick, 1e-4)) }
 				end
 				return veh

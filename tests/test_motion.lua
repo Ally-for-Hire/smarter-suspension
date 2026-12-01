@@ -19,8 +19,9 @@ local function tank(f, zeta, h)
 	return v
 end
 
--- 1. Steady lean on a symmetric tank matches the closed form m a H / (sum k y^2 - m g H), where H = h + r is the
---    weight's height above the ground: the wheels' tilt is locked, so the hull leans about the tyres' contact.
+-- 1. Steady lean on a symmetric tank matches the closed form a W / (sum k y^2 - g W), W = m H + sum(wm r): H = h + r is
+--    the hull weight's height above the ground and each wheel's weight sits r up. The wheels' tilt is locked to the
+--    hull, so it leans about the tyres' contact and the wheels' own weight leans it too.
 do
 	local v = tank(1.5, 0.7, 10)
 	local a = Mo.HARD * Mo.G
@@ -29,8 +30,17 @@ do
 	for _, s in ipairs(v.stations) do ky2 = ky2 + s.k * s.y * s.y end
 	local H = v.h + v.radius
 	near(Mo.arm(v), H, 1e-9, "lever is the weight's height above the ground")
-	local want = v.mass * a * H / (ky2 - v.mass * Mo.G * H)
+	local W = v.mass * H + v.wheelMass * v.radius
+	near(Mo.moment(v), W, 1e-9, "lever: hull mass x height plus wheel mass x axle height")
+	local want = a * W / (ky2 - Mo.G * W)
 	near(math.abs(ph), want, 1e-9, "closed-form lean")
+	-- the wheels' share: the same tank with weightless wheels leans less, by the ratio of the levers
+	local light = tank(1.5, 0.7, 10)
+	light.wheelMass = 0
+	local _, _, phl = Mo.static(light, 0, a)
+	near(math.abs(phl), a * v.mass * H / (ky2 - Mo.G * v.mass * H), 1e-9, "weightless wheels: hull lever only")
+	ok(math.abs(ph) > 1.2 * math.abs(phl), ("100 kg wheels lean the 1500 kg example noticeably harder: %.2f vs %.2f deg")
+		:format(math.deg(math.abs(ph)), math.deg(math.abs(phl))))
 	near(z, 0, 1e-6, "no heave in a symmetric turn")
 	near(th, 0, 1e-9, "no pitch in a symmetric turn")
 	ok(ph < 0, "turning left leans the right side down")
@@ -38,9 +48,12 @@ do
 	ok(th2 < 0, "braking dips the nose")
 end
 
--- 2. A weight down at ground level does not lean at all; bigger wheels (weight higher off the ground) lean more.
+-- 2. A weight down at ground level (and weightless wheels) does not lean at all; bigger wheels (weight higher off the
+--    ground) lean more.
 do
-	local _, _, ph = Mo.static(tank(1.5, 0.7, -20), 0, 300)
+	local low = tank(1.5, 0.7, -20)
+	low.wheelMass = 0
+	local _, _, ph = Mo.static(low, 0, 300)
 	near(ph, 0, 1e-12, "weight at the ground gives no lean")
 	local small, big = tank(1.5, 0.7), tank(1.5, 0.7)
 	for _, s in ipairs(big.stations) do s.r = 40 end

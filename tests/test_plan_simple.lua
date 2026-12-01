@@ -83,7 +83,8 @@ local function cfg(t) local c = {} for k, v in pairs(junk) do c[k] = v end for k
 local plan, err = SS.Plan(base, wheels, cfg({ advanced = 0, firmness = 50 }))
 ok(plan ~= nil, "simple plan builds: " .. tostring(err))
 if plan then
-	ok(plan.simple and math.abs(plan.frequency - 3.0) < 0.1, ("simple frequency about 3 Hz: %.2f"):format(plan.frequency))
+	-- heavy wheels (600 kg on a 1060 kg hull) add to the lean lever, so holding the target lean takes firmer springs
+	ok(plan.simple and math.abs(plan.frequency - 3.55) < 0.1, ("simple frequency about 3.55 Hz: %.2f"):format(plan.frequency))
 	ok(plan.angle == 30 and plan.armLength == 1000, "simple uses the travel angle, ignores arm length")
 	-- auto bias: one of the candidates, never firmer at the front; with a rear bias the rear wheels bounce faster
 	ok(plan.bias <= 0 and plan.bias >= -0.75, ("auto bias in range: %g"):format(plan.bias))

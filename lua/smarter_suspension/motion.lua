@@ -7,7 +7,8 @@
 -- that wheel. Each wheel is held on a straight travel line with its tilt locked to the hull (a sliding pillar), so
 -- the hull leans about the tyres' contact with the ground, not about the axles: with the weight H above the ground
 -- (M.arm), tilting adds m*g*H*angle (it wants to tip further) and a turn or stop adds m*a*H, the tyres' grip acting at
--- the ground. Wheels follow the road (no wheel hop). Hull inertia is estimated from the
+-- the ground. The wheels lean with the hull (their tilt is locked to it), so each wheel's own weight adds wm*r to that
+-- lever, its centre r above the ground: M.moment is the sum, and heavy road wheels lean a hull noticeably harder. Wheels follow the road (no wheel hop). Hull inertia is estimated from the
 -- wheel footprint, so the motion is a close approximation, not a replay of VPhysics.
 local M = {}
 
@@ -27,6 +28,16 @@ function M.arm(veh)
 	local n, sum = #veh.stations, 0
 	for _, s in ipairs(veh.stations) do sum = sum + (s.r or veh.radius or 20) - (s.z or -veh.h) end
 	return max(0, n > 0 and sum / n or veh.h)
+end
+-- The whole lever in kg*units: the hull's mass times its height above the ground plus every wheel's mass times its
+-- centre's height (station wm, else veh.wheelMass shared evenly). A turn or stop of a units/s^2 pushes M.moment * a.
+function M.moment(veh)
+	local n = #veh.stations
+	local w = veh.mass * M.arm(veh)
+	for _, s in ipairs(veh.stations) do
+		w = w + (s.wm or (veh.wheelMass or 0) / max(n, 1)) * (s.r or veh.radius or 20)
+	end
+	return w
 end
 function M.inertia(veh)
 	local x0, x1, y0, y1 = 1e9, -1e9, 1e9, -1e9
@@ -64,8 +75,8 @@ function M.static(veh, aLong, aLat)
 		local v = { 1, s.x, s.y }
 		for i = 1, 3 do for j = 1, 3 do K[i][j] = K[i][j] + s.k * v[i] * v[j] end end
 	end
-	local H = M.arm(veh)
-	local mgh = veh.mass * M.G * H
+	local W = M.moment(veh)
+	local mgh = M.G * W
 	K[2][2], K[3][3] = K[2][2] - mgh, K[3][3] - mgh
 	-- the springs must out-stiffen the tipping term in every direction (positive definite, Sylvester) or the hull falls over
 	local d2 = K[1][1] * K[2][2] - K[1][2] * K[2][1]
@@ -73,7 +84,7 @@ function M.static(veh, aLong, aLat)
 		+ K[1][3] * (K[2][1] * K[3][2] - K[2][2] * K[3][1])
 	if K[1][1] <= 0 or d2 <= 0 or d3 <= 0 then return nil end
 	-- braking: inertia pushes the centre of mass forward, nose goes down; turning left: it pushes right, right side down
-	local q = solve3(K, { 0, -veh.mass * (aLong or 0) * H, -veh.mass * (aLat or 0) * H })
+	local q = solve3(K, { 0, -(aLong or 0) * W, -(aLat or 0) * W })
 	if not q then return nil end
 	return q[1], q[2], q[3]
 end
@@ -129,7 +140,7 @@ function M.scene(veh, kind, opts)
 	local h = dt / sub
 	local Ith, Iph, x0, x1 = M.inertia(veh)
 	local m, G, n = veh.mass, M.G, #veh.stations
-	local arm = M.arm(veh)
+	local arm, W = M.arm(veh), M.moment(veh)
 	local bumpH = max(opts.bump or 12, 1)
 	local bumpLen = max(2.2 * (veh.radius or 20), 24)
 	local speed = opts.speed or M.SPEED
@@ -156,7 +167,7 @@ function M.scene(veh, kind, opts)
 			local t = f * dt
 			local aLong = kind == "brake" and a * ramp(t, 0.3, 2.0, 0.25) or 0
 			local aLat = kind == "turn" and a * ramp(t, 0.3, 2.0, 0.25) or 0
-			local Fz, Mth, Mph = 0, -m * aLong * arm + m * G * arm * th, -m * aLat * arm + m * G * arm * ph
+			local Fz, Mth, Mph = 0, -aLong * W + G * W * th, -aLat * W + G * W * ph
 			for i = 1, n do
 				local s = veh.stations[i]
 				if kind == "bump" then u[i], ud[i] = bumpAt(speed * t - lead - (x1 - s.x), bumpH, bumpLen)
@@ -285,14 +296,14 @@ function M.targetLean(firmness)
 end
 
 -- veh1: the vehicle with its springs planned at 1 Hz (every k grows with f^2). Solves the steady hard-turn and
--- hard-stop lean m a H / (f^2 R - m g H) = target for f, takes the firmer of the two, and clamps to [fmin, fmax].
+-- hard-stop lean a W / (f^2 R - g W) = target for f (W = M.moment), takes the firmer of the two, and clamps to [fmin, fmax].
 function M.solveFrequency(veh1, leanDeg)
-	local H, m = M.arm(veh1), veh1.mass
+	local W = M.moment(veh1)
 	local R, P = 0, 0
 	for _, s in ipairs(veh1.stations) do
 		R, P = R + s.k * s.y * s.y, P + s.k * s.x * s.x
 	end
-	local need = m * H * (M.HARD * M.G / (max(leanDeg, 0.01) * pi / 180) + M.G)
+	local need = W * (M.HARD * M.G / (max(leanDeg, 0.01) * pi / 180) + M.G)
 	local f2 = 0
 	if R > 1e-6 then f2 = need / R end
 	if P > 1e-6 then f2 = max(f2, need / P) end
