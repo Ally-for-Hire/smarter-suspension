@@ -52,6 +52,19 @@ for _, e in ipairs(log) do
 	ok(not (e[2] or ""):find("Hz"), "simple menu never says Hz: " .. tostring(e[2]))
 end
 ok(hasBox, "simple menu offers the advanced checkbox")
+-- both menus: the Wheels choice (car 0 / tank 1 / linked 2) and an opening note that names the ball socket
+local function wheelChoices()
+	local got, said = {}, false
+	for _, e in ipairs(log) do
+		if e[1] == "check" and e[3] == "smarter_suspension_axles" then got[e[4]] = e[2] end
+		if e[1] == "note" and (e[2] or ""):find("ball socket", 1, true) then said = true end
+	end
+	return got, said
+end
+local wc, said = wheelChoices()
+ok(wc[0] and wc[1] and wc[2] and wc[0]:find("Car") and wc[2]:find("linked"), "simple menu: car, tank and linked choices")
+ok(said, "simple menu says it builds a ball socket")
+ok(TOOL.ClientConVar.axles == "1", "wheels default: tank bearings")
 -- the Firmness description is short, live and names the lean
 local say = simple[1][6]
 for v = 0, 100, 10 do
@@ -71,6 +84,8 @@ for _, k in ipairs({ "frequency", "damping_ratio", "rdamping", "bias", "travel_a
 	ok(names[k], "advanced menu has " .. k)
 end
 ok(not names.firmness, "advanced menu drops Firmness")
+wc, said = wheelChoices()
+ok(wc[0] and wc[1] and wc[2] and said, "advanced menu: the same three wheel choices and the ball-socket note")
 ok(#adv > #simple + 10, ("advanced has many more sliders: %d vs %d"):format(#adv, #simple))
 
 print(("%d checks, %d failures"):format(checks, fails))

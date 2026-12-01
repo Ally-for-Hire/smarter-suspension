@@ -474,6 +474,7 @@ local KIND = {
 	spring = { name = "SPRING", col = AMBER, w = 3.2, mat = Material("sprites/physbeam"), tile = 48, scroll = -1.6 },
 	arm = { name = "LOCATING ARM", col = ORANGE, w = 0.45, mat = false, tile = 160, scroll = 0 }, -- flat solid line
 	axle = { name = "AXLE", col = BLUE, w = 2.0, mat = Material("effects/bluelaser1"), tile = 64, scroll = 0 },
+	link = { name = "WHEEL LINK", col = BLUE, w = 0.8, mat = false, tile = 96, scroll = 0 }, -- linked wheels: to the hub
 	travel = { name = "TRAVEL", col = WHITE, w = 0.55, mat = false, tile = 96, scroll = 0 },
 }
 local ARM_STUB = 45
@@ -484,7 +485,7 @@ local function addSeg(st, kind, a, b)
 	rigN = rigN + 1
 	local s = rig[rigN]
 	if not s then s = {} rig[rigN] = s end
-	s.st, s.kind, s.a, s.b, s.hb = st, kind, a, b, b
+	s.st, s.kind, s.a, s.b, s.hb, s.hub = st, kind, a, b, b, nil
 	return s
 end
 
@@ -511,8 +512,12 @@ local function buildRig(view, base)
 		-- Arms show their direction as short stubs; the real ropes are R long and would stab through the floor.
 		addSeg(i, "arm", c, c + d1 * mmin(k, ARM_STUB))
 		addSeg(i, "arm", c, c + d2 * mmin(k, ARM_STUB))
-		addSeg(i, "axle", c - rW * (rad * 1.1), c + rW * (rad * 1.1))
+		if view.axles ~= 0 then addSeg(i, "axle", c - rW * (rad * 1.1), c + rW * (rad * 1.1)) end
 		stTravel[i] = addSeg(i, "travel", c - tW * dn, c + tW * up)
+	end
+	for _, l in ipairs(view.links or {}) do -- shown while you aim at either wheel
+		local a, b = view.stations[l[1]], view.stations[l[2]]
+		if a and b then addSeg(l[1], "link", base:LocalToWorld(a.cL), base:LocalToWorld(b.cL)).hub = l[2] end
 	end
 end
 
@@ -522,7 +527,7 @@ local function drawRig(view, base, now)
 	local fW = dir(base, view.fwd):GetNormalized()
 	for idx = 1, rigN do
 		local s = rig[idx]
-		if s.kind == "spring" or s.st == hs then -- everything else stays hidden until you aim at that wheel
+		if s.kind == "spring" or s.st == hs or (s.kind == "link" and s.hub == hs) then -- everything else stays hidden until you aim at that wheel
 			local def = KIND[s.kind]
 			if def.mat then render.SetMaterial(def.mat) else render.SetColorMaterial() end
 			local t0 = now * def.scroll
@@ -1360,14 +1365,23 @@ function FX.Button(cp, label, cmd, primary)
 	return p
 end
 
-function FX.Check(cp, label, cvar)
+-- With value: one option of a radio group (lit while the convar equals value; clicking selects it).
+function FX.Check(cp, label, cvar, value)
 	local p = vgui.Create("DPanel")
 	p:SetTall(28)
 	p:SetCursor("hand")
-	local function on() local cv = GetConVar(cvar) return cv and cv:GetBool() end
+	local function on()
+		local cv = GetConVar(cvar)
+		if value ~= nil then return cv and cv:GetInt() == value end
+		return cv and cv:GetBool()
+	end
 	function p:OnMousePressed(code)
 		if code ~= MOUSE_LEFT then return end
 		local was = on()
+		if value ~= nil then
+			if not was then RunConsoleCommand(cvar, tostring(value)) snd("common/wpn_select", 100, 0.25) end
+			return
+		end
 		RunConsoleCommand(cvar, was and "0" or "1")
 		snd(was and "common/wpn_hudoff" or "common/wpn_select", 100, 0.25)
 	end

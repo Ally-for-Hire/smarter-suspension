@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.0
+
+- **Wheels setting, in both menus:** Tank (each wheel spins on its own, as before), Tank with each side linked, or Car.
+  - **Linked:** each wheel also gets a ball socket to a hub wheel on its side, every rotation locked and movement free,
+    so the side spins as one like a track while each wheel keeps its own spring. The hub is the middle wheel on a side
+    with an odd count, the rearmost on an even count; drive the hub wheels. Rebuilding replaces the old links.
+  - **Car:** no axle bearings (a no-collide instead), for wheels that steer or already have their own axles. Rebuilding
+    keeps the builder's own constraints and replaces only what the tool made.
+- The menu now says up front that every wheel gets an axle bearing (a rotation-only ball socket to the baseplate) and
+  that building replaces other wheel-to-baseplate constraints. The HUD draws the wheel links and no axle for Car.
+- Remove now takes off only what the tool builds (ropes, springs, its bearing and wheel links) and leaves other
+  constraints alone.
+
 ## 1.3.0
 
 - **A simple menu by default: Firmness and Ride height.** Firmness sets how far the hull may lean in a hard turn, and

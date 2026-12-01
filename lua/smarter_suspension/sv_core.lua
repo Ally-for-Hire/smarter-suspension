@@ -3,10 +3,16 @@
 --
 -- Per wheel it builds the minimum native constraint set (all standard GMod types, so dupes paste
 -- on servers without this addon):
---   1 AdvBallsocket, rotation-only: the wheel may spin about its axle and nothing else.
+--   1 AdvBallsocket, rotation-only: the axle bearing, the wheel may spin about its axle and nothing else.
 --   2 rigid Ropes to far-away hull points: the wheel centre may only travel along the travel axis.
 --   1 Elastic along the travel axis: the spring and damper, with preload.
 --   (+1 Rope per optional bump stop / droop limit.)
+-- The "axles" setting picks what holds the wheel's angle:
+--   0 car: no bearing (a NoCollide instead); the builder's own steering/axle constraints hold the angle.
+--   1 tank (default): the bearing above, every wheel spins on its own.
+--   2 linked: the bearing, plus per side one AdvBallsocket with all rotation locked and free movement from each
+--     wheel to a hub wheel (middle wheel if the side has an odd count, rearmost if even), so the whole side spins
+--     together like a track while each wheel still travels on its own spring. Drive the hub wheel.
 local SS = SmarterSuspension or {}
 SmarterSuspension = SS
 local SSMath = include("smarter_suspension/math.lua")
@@ -19,6 +25,7 @@ local math_cos, math_sin, math_rad, math_max, math_min, math_abs =
 
 SS.Defaults = {
 	advanced = 1, firmness = 50, -- callers that pass no mode keep full control; the tool menu starts simple
+	axles = 1, -- 0 car (no bearings), 1 tank (bearings), 2 linked (bearings + each side spins together)
 	frequency = 3, damping_ratio = 0.45, mode = 1, bias = 0, rdamping = 1,
 	travel_angle = 0, auto_angle = 0, bump_height = 12, ride_offset = 0,
 	arm_length = 1000, spring_length = 100, radius = 0, flip_front = 0, swap_axes = 0, nocollide = 1,
@@ -184,6 +191,32 @@ local function axisError(wheel, axleW)
 	return ok and deg or nil
 end
 
+-- Linked wheels: splits the wheels into left and right by their side offset ys and, per side, picks the hub wheel
+-- the others link to: the middle wheel when the side has an odd count, the rearmost (lowest xs) when even. Wheels
+-- within 5% of the track width of the centre line belong to neither side. Returns links { {wheel, hub}, ... } and
+-- hubs { hub, ... } as indices into xs/ys.
+function SS.Links(xs, ys)
+	local ymin, ymax = math.huge, -math.huge
+	for _, y in ipairs(ys) do ymin, ymax = math_min(ymin, y), math_max(ymax, y) end
+	local mid, eps = (ymin + ymax) / 2, math_max(1, 0.05 * (ymax - ymin))
+	local sides = { {}, {} }
+	for i, y in ipairs(ys) do
+		if y > mid + eps then sides[1][#sides[1] + 1] = i elseif y < mid - eps then sides[2][#sides[2] + 1] = i end
+	end
+	local links, hubs = {}, {}
+	for _, s in ipairs(sides) do
+		if #s > 0 then
+			table.sort(s, function(a, b) return xs[a] > xs[b] end) -- front to back
+			local hub = (#s % 2 == 1) and s[(#s + 1) / 2] or s[#s]
+			hubs[#hubs + 1] = hub
+			for _, i in ipairs(s) do
+				if i ~= hub then links[#links + 1] = { i, hub } end
+			end
+		end
+	end
+	return links, hubs
+end
+
 function SS.Plan(base, wheels, cfg)
 	local simple
 	cfg, simple = SS.Effective(cfg or {})
@@ -282,7 +315,17 @@ function SS.Plan(base, wheels, cfg)
 		springLength = math_max(10, num(cfg, "spring_length")),
 		rdamping = math_max(0, num(cfg, "rdamping")),
 		nocollide = num(cfg, "nocollide") ~= 0,
+		axles = math_max(0, math_min(2, math.floor(num(cfg, "axles") + 0.5))),
 	}
+	if plan.axles == 0 then
+		plan.warnings[#plan.warnings + 1] = "No axle bearings (car wheels): only your own constraints (steering, axles) hold each wheel's angle. Without them the wheels flop over."
+	elseif plan.axles == 2 then
+		plan.links, plan.hubs = SS.Links(xs, ys)
+		local loose = #list - #plan.links - #plan.hubs
+		if loose > 0 then
+			plan.warnings[#plan.warnings + 1] = ("%d wheel(s) sit on the centre line and are not linked to either side."):format(loose)
+		end
+	end
 	if result.unsupported then
 		plan.warnings[#plan.warnings + 1] = "Centre of mass is outside the wheels: some wheels would lift."
 	end
@@ -341,7 +384,7 @@ function SS.Plan(base, wheels, cfg)
 	if capped > 0 then
 		plan.warnings[#plan.warnings + 1] = ("%d damper(s) limited to stay stable on light wheels. Use heavier wheels or a lower damping ratio."):format(capped)
 	end
-	if offAxis > 0 then
+	if offAxis > 0 and plan.axles > 0 then
 		plan.warnings[#plan.warnings + 1] = ("%d wheel(s) roll about an axis up to %.0f deg off the axle line: they will fight the bearing when driven. Re-angle them."):format(offAxis, worstAxis)
 	end
 
@@ -408,13 +451,27 @@ local function withPoses(ent1, pos1, ang1, ent2, pos2, ang2, fn)
 	return con
 end
 
--- Removes every constraint directly between wheel and base except no-collides.
-function SS.RemoveLinks(wheel, base)
+-- Shapes of the AdvBallsockets this tool makes, read back from the constraint's stored table (GMod's
+-- constraint.AdvBallsocket keeps xmin..zmax and onlyrotation on the entity, dupes included).
+local function tiny(v) return math_abs(tonumber(v) or 1) < 0.01 end
+local function isBearing(con) -- spin free on one axis, the other two locked
+	return con.Type == "AdvBallsocket" and tonumber(con.onlyrotation) == 1 and tiny(con.ymin) and tiny(con.ymax)
+		and tiny(con.zmin) and tiny(con.zmax) and (tonumber(con.xmin) or 0) <= -179
+end
+local function isWheelLink(con) -- every axis locked, movement free
+	return con.Type == "AdvBallsocket" and tonumber(con.onlyrotation) == 1 and tiny(con.xmin) and tiny(con.xmax)
+		and tiny(con.ymin) and tiny(con.ymax) and tiny(con.zmin) and tiny(con.zmax)
+end
+
+-- Removes the constraints directly between wheel and base except no-collides. With ownOnly (car wheels) it removes
+-- only what this tool builds (ropes, the spring, its bearing) and keeps the builder's own steering or axle constraints.
+function SS.RemoveLinks(wheel, base, ownOnly)
 	local removed = 0
 	local list = {}
 	for _, con in pairs(wheel.Constraints or {}) do list[#list + 1] = con end
 	for _, con in ipairs(list) do
 		if IsValid(con) and con.Type ~= "NoCollide"
+			and (not ownOnly or con.Type == "Rope" or con.Type == "Elastic" or isBearing(con))
 			and ((con.Ent1 == wheel and con.Ent2 == base) or (con.Ent1 == base and con.Ent2 == wheel)) then
 			con:Remove()
 			removed = removed + 1
@@ -434,6 +491,31 @@ local function bearing(plan, st)
 		return constraint.AdvBallsocket(wheel, base, 0, 0, Vector(0, 0, 0), wPos, 0, 0,
 			-180, -0.001, -0.001, 180, 0.001, 0.001, 0, 0, 0, 1, plan.nocollide and 1 or 0)
 	end)
+end
+
+-- Wheel to hub wheel: all rotation locked, movement free. Each wheel keeps its own spring travel but the pair turns
+-- as one, so driving the hub drives the whole side. Locked on every axis, so the creation pose does not matter.
+local function link(wheel, hub, nocollide)
+	return constraint.AdvBallsocket(wheel, hub, 0, 0, wheelCenterLocal(wheel), wheelCenterLocal(hub), 0, 0,
+		-0.001, -0.001, -0.001, 0.001, 0.001, 0.001, 0, 0, 0, 1, nocollide and 1 or 0)
+end
+
+-- Removes the wheel-to-wheel links (all-locked, free-movement AdvBallsockets) among these wheels.
+function SS.RemoveWheelLinks(wheels)
+	local set, removed = {}, 0
+	for _, w in ipairs(wheels) do if IsValid(w) then set[w] = true end end
+	for w in pairs(set) do
+		local list = {}
+		for _, con in pairs(w.Constraints or {}) do list[#list + 1] = con end
+		for _, con in ipairs(list) do
+			if IsValid(con) and isWheelLink(con) and con.Ent1 ~= con.Ent2
+				and set[con.Ent1] and set[con.Ent2] then
+				con:Remove()
+				removed = removed + 1
+			end
+		end
+	end
+	return removed
 end
 
 local function rope(base, wheel, centerLocal, anchorW, addLength, rigid)
@@ -467,11 +549,15 @@ function SS.Build(ply, base, wheels, cfg)
 
 	for _, st in ipairs(plan.stations) do
 		local wheel = st.wheel
-		removed = removed + SS.RemoveLinks(wheel, base)
+		removed = removed + SS.RemoveLinks(wheel, base, plan.axles == 0)
 		local centerLocal = wheelCenterLocal(wheel)
 		local centerW = wheel:GetPhysicsObject():LocalToWorld(centerLocal)
 		local R = plan.armLength
-		keep(bearing(plan, st))
+		if plan.axles > 0 then
+			keep(bearing(plan, st))
+		elseif plan.nocollide and not IsValid(constraint.Find(wheel, base, "NoCollide", 0, 0)) then
+			keep(constraint.NoCollide(wheel, base, 0, 0)) -- the bearing normally carries the no-collide
+		end
 		-- Two rigid arms 90 degrees apart in the plane perpendicular to travel: the wheel centre
 		-- can only move along the travel axis (arc radius ~0.7 R, so travel is nearly straight).
 		-- With an angled travel axis the arms carry load * sin(angle) along armW at rest; anchor
@@ -483,6 +569,12 @@ function SS.Build(ply, base, wheels, cfg)
 		keep(spring(plan, st, centerLocal, travelW))
 		if st.upLimit then keep(rope(base, wheel, centerLocal, centerW - travelW * R, st.upLimit, false)) end
 		if st.droopLimit then keep(rope(base, wheel, centerLocal, centerW + travelW * R, st.droopLimit, false)) end
+	end
+	if plan.links then
+		removed = removed + SS.RemoveWheelLinks(plan.wheels)
+		for _, l in ipairs(plan.links) do
+			keep(link(plan.stations[l[1]].wheel, plan.stations[l[2]].wheel, plan.nocollide))
+		end
 	end
 
 	if IsValid(ply) then
@@ -503,7 +595,7 @@ function SS.Remove(base, wheels)
 	local removed = 0
 	if not IsValid(base) then return 0 end
 	for _, w in ipairs(wheels) do
-		if IsValid(w) then removed = removed + SS.RemoveLinks(w, base) end
+		if IsValid(w) then removed = removed + SS.RemoveLinks(w, base, true) end
 	end
-	return removed
+	return removed + SS.RemoveWheelLinks(wheels)
 end

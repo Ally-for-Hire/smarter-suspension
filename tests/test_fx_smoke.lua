@@ -283,6 +283,20 @@ local function runAll(FX, label)
 	b0 = calls["render.DrawBeam"]
 	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
 	assert(calls["render.DrawBeam"] - b0 == #full.stations + 6, label .. ": aimed wheel adds 6 beams, got " .. (calls["render.DrawBeam"] - b0))
+	-- Wheels setting: car draws no axle line; linked adds a wheel-to-hub line shown while aiming at either end.
+	full.axles = 0
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	local _, nCar = FX.Rig()
+	assert(nCar == #full.stations * 4, label .. ": car wheels draw no axle, got " .. nCar)
+	full.axles, full.links = 2, { { 1, 2 } }
+	b0 = calls["render.DrawBeam"]
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	local rigL, nL = FX.Rig()
+	assert(nL == #full.stations * 5 + 1 and rigL[nL].kind == "link" and rigL[nL].hub == 2, label .. ": one link line to the hub")
+	assert(calls["render.DrawBeam"] - b0 == #full.stations + 7, label .. ": aiming at the hub shows its link too")
+	full.axles, full.links = nil, nil
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	assert(FX.Rig()[1].hub == nil, label .. ": reused rig lines forget their hub")
 	-- The centre-of-mass reticle shows only while aiming at the baseplate.
 	EYE_IDX = 9
 	FX.DrawLabels(full)

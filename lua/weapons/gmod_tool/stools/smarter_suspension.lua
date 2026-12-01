@@ -6,7 +6,7 @@ TOOL.Command = nil
 TOOL.ConfigName = ""
 
 TOOL.ClientConVar = {
-	advanced = "0", firmness = "50",
+	advanced = "0", firmness = "50", axles = "1",
 	frequency = "3", damping_ratio = "0.45", equal_stiffness = "0", bias = "0", rdamping = "1",
 	travel_angle = "0", auto_angle = "0", bump_height = "12", ride_offset = "0",
 	arm_length = "1000", spring_length = "100", radius = "0", flip_front = "0", swap_axes = "0", nocollide = "1",
@@ -17,7 +17,7 @@ TOOL.ClientConVar = {
 
 local MODE = "smarter_suspension"
 local SETTINGS = {
-	"advanced", "firmness", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
+	"advanced", "firmness", "axles", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
 	"ride_offset", "arm_length", "spring_length", "radius", "flip_front", "swap_axes", "nocollide", "up_limit",
 	"cap_com", "droop_limit", "override_constant", "override_damping", "override_preload",
 }
@@ -83,6 +83,10 @@ if SERVER then
 		end
 		notify(ply, ("Suspension built: %d wheels, %d constraints (%d old wheel links replaced).")
 			:format(#plan.stations, plan.created, plan.removed), N_BUILT)
+		if plan.links then
+			notify(ply, "Wheels linked: each side spins with its hub wheel (the middle one, or the rearmost when the side "
+				.. "has an even count). Drive the hub wheels.", N_HINT)
+		end
 		for _, w in ipairs(plan.warnings) do notify(ply, w, N_HINT) end
 		self.SSForce = true
 		return true
@@ -90,7 +94,7 @@ if SERVER then
 
 	function TOOL:SSRemove()
 		local removed = SmarterSuspension.Remove(self.SSBase, self:SSWheels())
-		notify(self:GetOwner(), ("Removed %d wheel-to-baseplate constraints."):format(removed))
+		notify(self:GetOwner(), ("Removed %d suspension constraints (wheel to baseplate and wheel to wheel)."):format(removed))
 		self.SSForce = true
 		return removed > 0
 	end
@@ -123,6 +127,7 @@ if SERVER then
 		view.springLength, view.rdamping = plan.springLength, round(plan.rdamping, 2)
 		view.armLength, view.armSide = plan.armLength, plan.angle >= 0 and -1 or 1
 		view.warnings = plan.warnings
+		view.axles, view.links = plan.axles, plan.links
 		view.stations = {}
 		for i, st in ipairs(plan.stations) do
 			view.stations[i] = {
@@ -341,17 +346,40 @@ if CLIENT then
 		if fx() then slider(cp, "HUD size", "smarter_suspension_ui_scale", 0.7, 1.6, 2) end
 	end
 
+	-- One option of a setting with a few named values (a radio row; stock button if cl_fx failed to load).
+	local function choice(cp, label, cvar, value)
+		if fx() then return fx().Check(cp, label, cvar, value) end
+		return cp:Button(label, cvar, tostring(value))
+	end
+
+	-- What holds each wheel's angle. Shown in both menus: it changes which constraints get built.
+	local function wheels(cp, n)
+		section(cp, n, "Wheels")
+		choice(cp, "Tank: each wheel spins on its own", "smarter_suspension_axles", 1)
+		choice(cp, "Tank: each side spins together (linked wheels)", "smarter_suspension_axles", 2)
+		choice(cp, "Car: no axle bearings (I steer or axle them myself)", "smarter_suspension_axles", 0)
+		note(cp, "Tank builds an axle bearing on every wheel: a ball socket to the baseplate that lets the wheel spin "
+			.. "and nothing else. Linked also ball-sockets each wheel to a hub wheel on its side (the middle one, or the "
+			.. "rearmost when the side has an even count), so the side turns as one: drive the hub. Going back from "
+			.. "linked to separate: press Remove first (links you made yourself are never touched by a Tank build). "
+			.. "Car skips the bearing, so your own steering or axle constraints must hold the wheel upright.")
+	end
+
 	-- Two menus. Simple (the default): Firmness and Ride height; the tool works out everything else from the vehicle.
 	-- Advanced: every setting. Ticking the box rebuilds the panel in place.
 	function TOOL.BuildCPanel(cp)
 		if fx() then fx().Header(cp) end
 		local cv = GetConVar("smarter_suspension_advanced")
 		local advanced = cv and cv:GetBool()
+		note(cp, "Builds on every wheel: an axle bearing (a ball socket to the baseplate, so the wheel can only spin), "
+			.. "2 locating ropes and 1 spring. Tank builds replace any other constraints between those wheels and the "
+			.. "baseplate (no-collides stay). Car wheels with their own steering: pick Car under Wheels, which skips "
+			.. "the bearing and keeps your constraints.")
 		if advanced then
 			note(cp, "1. Right click the baseplate.  2. Left click every wheel.  3. Press Build (or E + right click).\n"
 				.. "Place the wheels exactly where you want them first: the suspension holds that ride height. "
 				.. "Mass is read from everything physically constrained to the baseplate; parented props are ignored. "
-				.. "Each wheel gets 4 constraints (axle bearing, 2 locating arms, 1 spring). Dupe with AdvDupe2 to keep preload.")
+				.. "Dupe with AdvDupe2 to keep preload.")
 		else
 			note(cp, "1. Right click the baseplate.  2. Left click every wheel.  3. Press Build.\n"
 				.. "Put the wheels where you want them first: the suspension holds that height. Dupe with AdvDupe2.")
@@ -369,7 +397,8 @@ if CLIENT then
 				.. "balance are worked out from your vehicle (rear a little firmer, so turns stop when you let go).")
 			rideSlider(cp, "Ride height", "ride_offset", -20, 20, 1)
 			note(cp, "Raise or lower the hull from where you built it.")
-			display(cp, "02")
+			wheels(cp, "02")
+			display(cp, "03")
 			return
 		end
 
@@ -384,7 +413,9 @@ if CLIENT then
 		check(cp, "Equal spring constants (instead of equal bounce rate)", "smarter_suspension_equal_stiffness")
 		note(cp, "Off: every wheel bounces at the same rate. On: same spring everywhere, preload follows the load.")
 
-		section(cp, "02", "Geometry")
+		wheels(cp, "02")
+
+		section(cp, "03", "Geometry")
 		rideSlider(cp, "Travel angle (deg)", "travel_angle", 0, 45, 1)
 		note(cp, "Wheels that rise backwards ride up kerbs and steps more easily.")
 		check(cp, "Set travel angle from bump height", "smarter_suspension_auto_angle")
@@ -400,20 +431,20 @@ if CLIENT then
 		check(cp, "No-collide wheels with baseplate", "smarter_suspension_nocollide")
 		note(cp, "Keeps wheels from snagging on the hull. Leave it on unless wheels must touch the hull.")
 
-		section(cp, "03", "Travel limits (+1 rope each)")
+		section(cp, "04", "Travel limits (+1 rope each)")
 		rideSlider(cp, "Bump stop: max up travel (0 = off)", "up_limit", 0, 100, 1)
 		check(cp, "Cap up travel at the baseplate's mass centre", "smarter_suspension_cap_com")
 		note(cp, "Stops wheels rising past the hull's centre of mass, so it cannot sit on its belly.")
 		rideSlider(cp, "Droop: max down travel (0 = off)", "droop_limit", 0, 100, 1)
 		note(cp, "Limits only stop the extremes; they do not change how the ride feels in between.")
 
-		section(cp, "04", "Manual overrides (all wheels)")
+		section(cp, "05", "Manual overrides (all wheels)")
 		note(cp, "Leave these on auto unless you know the exact numbers you want.")
 		rideSlider(cp, "Spring constant (0 = auto)", "override_constant", 0, 200000, 0)
 		rideSlider(cp, "Damping (0 = auto)", "override_damping", 0, 30000, 0)
 		rideSlider(cp, "Preload (-1 = auto)", "override_preload", -1, 50, 1)
 
-		display(cp, "05")
+		display(cp, "06")
 	end
 
 	local buildPanel = TOOL.BuildCPanel

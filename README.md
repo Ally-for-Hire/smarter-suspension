@@ -78,8 +78,11 @@ The HUD warns as well. Springs barely change this: wider-set wheels or lower wei
 - **Reads real masses.** Everything physically constrained to the baseplate counts; parented props are ignored
   (they carry no physical weight). Each wheel's load is split around the true centre of mass.
 - **Holds your ride height.** Springs are preloaded so the hull settles where you built it, level.
-- **Four constraints per wheel.** One axle bearing, two locating arms, one spring. Optional bump stop and droop
-  ropes. Rebuilding replaces the old links between that wheel and the baseplate.
+- **Four constraints per wheel.** One axle bearing (a rotation-only ball socket to the baseplate), two locating
+  arms, one spring. Optional bump stop and droop ropes. Rebuilding replaces the old links between that wheel and the
+  baseplate.
+- **Tanks or cars.** Link each side's wheels so they spin together like a track (drive the hub wheel), or skip the
+  bearings for car wheels that steer or have their own axles.
 - **Stable by design.** Automatic damping is capped below the point where VPhysics starts to shake light wheels,
   and the HUD tells you when that happens.
 - **See it before you build.** A live animation of your vehicle on your settings, with the result in plain words.
@@ -138,13 +141,32 @@ preload, carried mass, bounce rate). Aim at the baseplate to see the centre of m
 
 <p align="center"><img src="docs/images/physics.png" alt="What each wheel gets" width="100%"></p>
 
+**Every wheel gets an axle bearing: a rotation-only ball socket (AdvBallsocket) to the baseplate.** It lets the wheel
+spin about its axle and nothing else, which is what a tank's road wheels want. Wheels that steer, or that already have
+their own axles, should pick **Car** under **Wheels** in the tool menu: then no bearing is built.
+
 | Constraint (per wheel) | Purpose |
 | --- | --- |
-| AdvBallsocket, rotation only | the wheel spins about its axle and nothing else |
+| AdvBallsocket, rotation only (the axle bearing; not with Car) | the wheel spins about its axle and nothing else |
 | 2 rigid ropes (1000 long by default) | hold the wheel in place but let it travel along the spring |
 | Elastic along the travel axis | spring and damper, preloaded to your ride height |
 | Rope (optional) | bump stop |
 | Rope (optional) | droop limit |
+
+**Wheels** (both menus) picks what holds each wheel's angle:
+
+| Choice | What gets built |
+| --- | --- |
+| Tank: each wheel spins on its own (default) | the bearing on every wheel |
+| Tank: each side spins together | the bearing, plus one ball socket from each wheel to a **hub wheel** on its side, every rotation locked and movement free: the side turns as one, like a track, while each wheel still rides its own spring. The hub is the middle wheel when a side has an odd count (3 or 5) and the rearmost when even (2 or 4). Drive the hub wheels |
+| Car: no axle bearings | no bearing (a no-collide instead, if that is on): your own steering or axle constraints must hold the wheel upright, or it flops over |
+
+Rebuilding replaces what the tool built before, with one exception: the default Tank choice leaves wheel-to-wheel
+links alone, so track links you made yourself survive. To go from linked back to separate wheels, press **Remove
+suspension** first. Tank choices also clear any other constraints between those wheels
+and the baseplate (no-collides stay), so a stray weld cannot lock a spring. Car keeps your own constraints and replaces
+only the ropes, springs and the tool's bearing. **Remove** takes off only what the tool builds, including the wheel
+links.
 
 The maths: each wheel's load is the least-norm split that balances the total weight and both moments about the
 sprung centre of mass. Spring `k = m (2 pi f)^2`, damping `c = 2 zeta sqrt(k m)`, preload
@@ -168,6 +190,9 @@ tank gets softer springs than a tall, narrow one for the same feel. Firmness 50 
 tank. Damping is 0.45 (capped on light wheels), wheels travel straight up and down, and the spring is sized to fit.
 The front/rear balance is automatic too: the rear is made as firm as it can be without costing ride (an extra bounce,
 more dive), because a firmer rear stops a tracked vehicle turning sooner when you let go of the steering.
+
+Under them, **Wheels** picks Tank (each wheel on its own), Tank with each side linked, or Car (no axle bearings); see
+[What it builds](#what-it-builds).
 
 **Show every setting (advanced)** opens the full menu below. Its values are used only while it is ticked.
 
@@ -246,6 +271,10 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 | --- | --- |
 | The tool is not in the menu | Check the folder is `addons/smarter_suspension/lua/...`, not nested twice, then restart |
 | "wheel(s) roll about an axis ... off the axle line" | The wheel is rotated so it does not roll along the hull. Re-angle it and rebuild |
+| Car wheels will not steer after building | The axle bearing locks every turn except the spin. Pick **Car** under Wheels and rebuild |
+| "No axle bearings (car wheels)" | Expected with Car. Your own steering or axle constraints must hold each wheel upright |
+| "wheel(s) sit on the centre line and are not linked" | Linked wheels pair up by side; a wheel in the middle belongs to neither. Drive it separately or move it to a side |
+| Linked side does not move | Only the hub wheel needs power: the middle wheel (odd count) or the rearmost (even count) of each side |
 | "damper(s) limited to stay stable on light wheels" | See [Tuning](#tuning): heavier wheels or a lower damping ratio |
 | "Centre of mass is outside the wheels" | Some wheels would lift. Move wheels outward or move weight inward |
 | "Preload is close to the spring length" | Raise Spring length in Geometry (advanced; the simple menu sizes the spring itself) |

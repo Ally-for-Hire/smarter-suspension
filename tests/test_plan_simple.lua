@@ -129,5 +129,94 @@ local np = SS.Plan(ent(1060, Vector(0, 0, 0), 20), nose, { advanced = 0, firmnes
 ok(hasWarn(np, "ahead of the middle of the wheels") and math.abs(np.weightAhead - 21) < 0.5, "weight 21 ahead gets the turn hint")
 ok(np.bias <= -0.5, ("weight ahead gets a strong rear bias: %g"):format(np.bias))
 
+-- Wheels setting ------------------------------------------------------------------------------------------------
+-- hub choice: odd count per side -> the middle wheel, even -> the rearmost; centre-line wheels join neither side
+local links, hubs = SS.Links({ 79, 4, -71, 79, 4, -71 }, { -53, -53, -53, 53, 53, 53 })
+ok(#links == 4 and #hubs == 2, "3 per side: 4 links, 2 hubs")
+for _, l in ipairs(links) do ok(l[2] == 2 or l[2] == 5, "3 per side: hub is the middle wheel " .. l[1]) end
+links, hubs = SS.Links({ 90, 30, -30, -90, 90, 30, -30, -90 }, { -50, -50, -50, -50, 50, 50, 50, 50 })
+ok(#links == 6, "4 per side: 6 links")
+for _, l in ipairs(links) do ok(l[2] == 4 or l[2] == 8, "4 per side: hub is the rearmost wheel " .. l[1]) end
+links, hubs = SS.Links({ 60, -60, 60, -60, 0 }, { -50, -50, 50, 50, 0 })
+ok(#links == 2 and #hubs == 2, "a centre-line wheel is left out")
+
+ok(SS.Plan(base, wheels, {}).axles == 1 and SS.Plan(base, wheels, {}).links == nil, "default: bearings, no links")
+local car = SS.Plan(base, wheels, { axles = 0 })
+ok(car.axles == 0 and hasWarn(car, "No axle bearings"), "car: no bearings, says so")
+local lp = SS.Plan(base, wheels, { advanced = 0, axles = 2 })
+ok(lp.axles == 2 and #lp.links == 4, "linked survives simple mode")
+
+-- Build against a recording stand-in for GMod's constraint library
+local function unreg(e, c)
+	for k, v in pairs(e.Constraints) do if v == c then e.Constraints[k] = nil end end
+end
+local function mk(t, e1, e2, extra)
+	local c = extra or {}
+	c.Type, c.Ent1, c.Ent2 = t, e1, e2
+	c.Remove = function(self) self.removed = true unreg(e1, self) unreg(e2, self) end
+	e1.Constraints[#e1.Constraints + 1] = c
+	e2.Constraints[#e2.Constraints + 1] = c
+	return c
+end
+IsValid = function(x) return x ~= nil and x ~= false and x ~= noop and not (type(x) == "table" and x.removed) end
+constraint = {
+	AdvBallsocket = function(e1, e2, _, _, _, _, _, _, xmin, ymin, zmin, xmax, ymax, zmax, _, _, _, rot, nc)
+		return mk("AdvBallsocket", e1, e2, { xmin = xmin, ymin = ymin, zmin = zmin, xmax = xmax, ymax = ymax, zmax = zmax,
+			onlyrotation = rot, nocollide = nc })
+	end,
+	Rope = function(e1, e2) return mk("Rope", e1, e2) end,
+	Elastic = function(e1, e2) return mk("Elastic", e1, e2) end,
+	NoCollide = function(e1, e2) return mk("NoCollide", e1, e2) end,
+	Find = function(e1, e2, t)
+		for _, c in pairs(e1.Constraints) do
+			if c.Type == t and ((c.Ent1 == e1 and c.Ent2 == e2) or (c.Ent1 == e2 and c.Ent2 == e1)) then return c end
+		end
+	end,
+}
+function V:Angle() return {} end
+WorldToLocal = function(p, a) return Vector(p), a end
+LocalToWorld = function(p, a) return Vector(p), a end
+function V:Distance(b) return (self - b):Length() end
+for _, e in ipairs({ base, unpack(wheels) }) do
+	e.GetAngles = function() return {} end
+	e.SetPos, e.SetAngles = function() end, function() end
+	local po = e:GetPhysicsObject()
+	po.Wake = function() end
+end
+local function count(pred)
+	local n, seen = 0, {}
+	for _, e in ipairs({ base, unpack(wheels) }) do
+		for _, c in pairs(e.Constraints) do
+			if not seen[c] and pred(c) then n = n + 1 end
+			seen[c] = true
+		end
+	end
+	return n
+end
+local function isLink(c) return c.Type == "AdvBallsocket" and c.Ent1 ~= base and c.Ent2 ~= base end
+local function isBearing(c) return c.Type == "AdvBallsocket" and (c.Ent1 == base or c.Ent2 == base) and c.xmin == -180 end
+
+local bp, made = SS.Build(nil, base, wheels, { axles = 2 })
+ok(bp and #made == 6 * 4 + 4, ("linked build: 6 x 4 + 4 links = %d"):format(made and #made or -1))
+ok(count(isLink) == 4 and count(isBearing) == 6, "linked build: 4 wheel links and 6 bearings")
+local hubbed = true
+for _, c in pairs(wheels[1].Constraints) do if isLink(c) then hubbed = hubbed and (c.Ent2 == wheels[2]) end end
+ok(hubbed, "front left links to the middle left wheel")
+bp, made = SS.Build(nil, base, wheels, { axles = 2 })
+ok(bp.removed == 28 and count(isLink) == 4, "rebuilding linked replaces, never doubles, the links")
+
+-- car wheels: the builder's own steering socket (yaw free) survives, the bearing goes, a no-collide takes its place
+local steer = constraint.AdvBallsocket(wheels[1], base, 0, 0, 0, 0, 0, 0, -0.001, -35, -0.001, 0.001, 35, 0.001, 0, 0, 0, 1, 0)
+bp, made = SS.Build(nil, base, wheels, { axles = 0 })
+ok(not steer.removed, "car rebuild keeps the builder's own steering socket")
+ok(count(isBearing) == 0 and count(isLink) == 4, "car rebuild removes the bearings (links are left alone)")
+ok(count(function(c) return c.Type == "NoCollide" end) == 6, "car: one no-collide per wheel instead of the bearing")
+SS.Build(nil, base, wheels, { axles = 0 })
+ok(count(function(c) return c.Type == "NoCollide" end) == 6, "car rebuild does not stack no-collides")
+-- remove takes only the tool's own constraints
+local removedN = SS.Remove(base, wheels)
+ok(not steer.removed and count(isLink) == 0 and count(function(c) return c.Type == "Rope" or c.Type == "Elastic" end) == 0,
+	("remove: ropes, springs and links gone, own socket kept (%d removed)"):format(removedN))
+
 print(("%d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end
