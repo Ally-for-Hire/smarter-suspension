@@ -34,6 +34,9 @@ permissions:
 
 env:
   FASTGMAD_VERSION: v0.2.1
+  # SteamCMD's error lines, case-sensitive: "...FAILED (Invalid Password)", "ERROR! Failed to update workshop item".
+  # A case-blind "failed" also matches its own "@ShutdownOnFailedCommand" echo, which failed a good login once.
+  FAIL: 'FAILED \(|ERROR!|ERROR \(|Login Failure|Cached credentials not found'
 
 jobs:
   upload:
@@ -115,7 +118,7 @@ jobs:
           "$RUNNER_TEMP/steamcmd/steamcmd.sh" +@ShutdownOnFailedCommand 1 +login "$STEAM_USERNAME" +quit | tee "$RUNNER_TEMP/login.log"
           code=${PIPESTATUS[0]}
           set -e
-          if { [ "$code" -ne 0 ] && [ "$code" -ne 7 ]; } || grep -qiE "FAILED|Login Failure|Cached credentials not found" "$RUNNER_TEMP/login.log"; then
+          if { [ "$code" -ne 0 ] && [ "$code" -ne 7 ]; } || grep -qE "$FAIL" "$RUNNER_TEMP/login.log"; then
             echo "::error::Steam login failed (exit $code). The saved login may have expired: run tools/workshop_login.ps1 again."
             exit 1
           fi
@@ -209,7 +212,7 @@ jobs:
             +workshop_build_item "$RUNNER_TEMP/item.vdf" +quit | tee "$RUNNER_TEMP/upload.log"
           code=${PIPESTATUS[0]}
           set -e
-          if { [ "$code" -ne 0 ] && [ "$code" -ne 7 ]; } || grep -qiE "^ERROR|FAILED" "$RUNNER_TEMP/upload.log"; then
+          if { [ "$code" -ne 0 ] && [ "$code" -ne 7 ]; } || grep -qE "$FAIL" "$RUNNER_TEMP/upload.log"; then
             echo "::error::Workshop upload failed (exit $code); see the log above."
             exit 1
           fi
