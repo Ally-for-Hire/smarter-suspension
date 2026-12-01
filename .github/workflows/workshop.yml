@@ -176,9 +176,9 @@ jobs:
               with open(os.path.join(ws, "docs", "workshop_description.txt"), encoding="utf-8") as f:
                   description = f.read().strip()
               fields += [
-                  ("title", "Smarter Suspension"),
+                  ("title", "Smarter Suspension - One-Click Tank & Car Suspension"),
                   ("description", description),
-                  ("previewfile", os.path.join(ws, "docs", "images", "workshop_icon.jpg")),
+                  ("previewfile", os.path.join(ws, "docs", "images", "workshop_icon.gif")),
                   ("visibility", vis),
               ]
           body = "\n".join('\t"%s" "%s"' % (k, vdf(v)) for k, v in fields)

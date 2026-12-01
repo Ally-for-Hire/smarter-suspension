@@ -1,6 +1,6 @@
 """Draws the README and Workshop art for Smarter Suspension in the tool's own HL2 / HEV style.
 
-    python tools/make_art.py            -> docs/images/*.png, docs/images/*.gif and docs/images/workshop_icon.jpg (Workshop preview)
+    python tools/make_art.py            -> docs/images/*.png, docs/images/*.gif and docs/images/workshop_icon.gif (Workshop preview)
 
 Needs Pillow, the Trebuchet MS font (ships with Windows; pass --fonts DIR elsewhere) and LuaJIT on PATH: the
 animations run lua/smarter_suspension/motion.lua (the exact model behind the in-game preview) through
@@ -576,19 +576,36 @@ def banner_gif(fonts, path, case):
     save_gif(frames, durs, path)
 
 
+def icon_gif(fonts, path, case):
+    """Workshop preview: big title, readable as a small browse thumbnail, over the tank rolling over a bump.
+    Steam rejects preview files over about 1 MB, so it keeps every third frame and a small palette."""
+    sc = case["scenes"]["bump"]["frames"]
+    frames, durs = [], []
+    for fi in range(0, len(sc), 3):
+        c = Canvas(512, 512, fonts, ss=2)
+        c.text((256, 26), "SMARTER", 40, glow=True, anchor="ma")
+        c.text((256, 66), "SUSPENSION", 76, glow=True, anchor="ma")
+        draw_scene(c, case, 0, sc[fi], 22, 178, 468, 250, lw=2.6, caption=14)
+        c.brackets(14, 168, 498, 440, L=24, col=WHITE, width=3)
+        c.text((256, 462), "TANKS  ·  CARS  ·  ANY WHEELS", 24, WHITE, anchor="ma")
+        frames.append(c.render(bloom=0.2))
+        durs.append(50 + (700 if fi + 3 >= len(sc) else 0))
+    save_gif(frames, durs, path, colors=48)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fonts", default=os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts"))
     a = ap.parse_args()
     img = os.path.join(ROOT, "docs", "images")
     logo(a.fonts, os.path.join(img, "logo.png"), "PNG")
-    logo(a.fonts, os.path.join(ROOT, "docs", "images", "workshop_icon.jpg"), "JPEG")
     banner(a.fonts, os.path.join(img, "banner.png"))
     steps(a.fonts, os.path.join(img, "steps.png"))
     install(a.fonts, os.path.join(img, "install.png"))
     physics(a.fonts, os.path.join(img, "physics.png"))
     soft, medium, firm, weird = motion_cases((1.5, 0.3), (3.0, 0.45), (4.5, 0.45), "weird")
     banner_gif(a.fonts, os.path.join(img, "banner.gif"), medium)
+    icon_gif(a.fonts, os.path.join(img, "workshop_icon.gif"), medium)
     preview_gif(a.fonts, os.path.join(img, "motion-preview.gif"), medium)
     compare_gif(a.fonts, os.path.join(img, "compare.gif"), [soft, medium, firm], ["SOFT", "DEFAULT", "FIRM"])
     preview_gif(a.fonts, os.path.join(img, "weird-wheels.gif"), weird, only=1,

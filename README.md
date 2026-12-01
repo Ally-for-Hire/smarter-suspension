@@ -282,6 +282,13 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
   Firmness cannot go further.
 - **Tipping over is geometry.** How hard a push rolls the whole vehicle is mostly `w / H`; springs barely change it.
 
+## Server owners
+
+- Lua only (about 140 KB), no content, no dependencies. After building it runs nothing: a suspension is plain stock
+  constraints, counted under each player's constraints for cleanup and undo.
+- It only works on props the player owns when a CPPI prop protection addon is installed.
+- `smarter_suspension_max_wheels` (default 64, 0 = no limit) caps the wheels one build may take.
+
 ## Troubleshooting
 
 | Problem | Fix |
@@ -309,6 +316,7 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 - `luajit tests/test_fx_smoke.lua` runs every client draw path against a strict stub of the GMod API.
 - `luajit tests/test_stool_panel.lua` checks both menus (simple and advanced) and the switch between them.
 - `luajit tests/test_plan_simple.lua` runs the server plan in both modes on stand-in entities.
+- `luajit tests/test_wheel_cap.lua` checks the server wheel cap (`smarter_suspension_max_wheels`).
 - `selftest/zz_ss_selftest` holds physics self-tests for a dedicated server. They only run when the server's
   `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt`, `run_pivot.txt`, `run_steer.txt`,
   `run_wheels.txt`, `run_drift.txt` or `run_mass.txt`), so the folder is safe to leave installed. `run_steer.txt` (content `1`, `2` or `3`) measures how

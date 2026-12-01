@@ -29,6 +29,10 @@ if SERVER then
 	util.AddNetworkString("SmarterSuspension_View")
 	util.AddNetworkString("SmarterSuspension_Notify")
 
+	-- Server owners: cap the wheels one build may take (each wheel gets up to 4 constraints). 0 = no cap.
+	local maxWheels = CreateConVar("smarter_suspension_max_wheels", "64", { FCVAR_ARCHIVE, FCVAR_NOTIFY },
+		"Smarter Suspension: most wheels one build may take (0 = no limit)", 0, 1024)
+
 	local function notify(ply, text, kind)
 		net.Start("SmarterSuspension_Notify")
 		net.WriteString(text)
@@ -176,6 +180,11 @@ if SERVER then
 				self.SSForce = true
 				return true
 			end
+		end
+		local cap = maxWheels:GetInt()
+		if cap > 0 and #wheels >= cap then
+			notify(ply, ("This server allows at most %d wheels per suspension."):format(cap), N_ERROR)
+			return false
 		end
 		wheels[#wheels + 1] = ent
 		self.SSForce = true

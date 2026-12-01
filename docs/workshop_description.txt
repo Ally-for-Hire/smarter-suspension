@@ -1,26 +1,55 @@
-[h1]Smarter Suspension[/h1]
+[h1]Working tank and car suspension in three clicks.[/h1]
 
-A toolgun mode for building suspension. Put your wheels exactly where you want them, click the baseplate, click
-the wheels, and deploy. The tool reads the real masses of your contraption and builds a level, damped suspension
-that holds that exact ride height, with the fewest constraints.
+Put your wheels where you want them. Right click the baseplate, left click the wheels, hold E and right click. Done: every wheel gets a spring, a damper and an axle, tuned from your contraption's real weight, and the hull settles level at exactly the height you built it.
 
-[h2]Features[/h2]
+No more placing elastics one wheel at a time, guessing constants, and watching the hull sag or bounce.
+
+[img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/banner.gif[/img]
+
+[h2]Why it rides better[/h2]
 [list]
-[*][b]Two sliders.[/b] Firmness and Ride height; the tool solves the springs, damping and front/rear balance for your build. Tick [i]Show every setting[/i] for full control.
-[*][b]Reads real masses.[/b] Everything physically constrained to the baseplate counts; each wheel's load is split around the true centre of mass.
-[*][b]Holds your ride height.[/b] Springs are preloaded so the hull settles where you built it, level.
-[*][b]Tanks or cars.[/b] Link each side's wheels so they spin together like a track, or skip the axle bearings for car wheels that steer.
-[*][b]Optional wheel masses.[/b] Set every wheel's mass from a hull to wheel ratio, or keep your own.
-[*][b]See it before you build.[/b] A live animation of your vehicle on your settings, with the result in plain words.
-[*][b]Stable by design.[/b] Damping is capped below the point where VPhysics shakes light wheels, and the HUD tells you when.
-[*]AdvDupe2 restores axles and preload on paste, rotated pastes included.
+[*][b]It weighs your build.[/b] Everything constrained to the baseplate counts. Each wheel's spring is sized for the load it really carries, so a heavy turret at the back does not tip the hull.
+[*][b]It holds your ride height.[/b] Springs are preloaded, so the hull sits level where you built it instead of sagging.
+[*][b]It does not shake.[/b] Damping stays below the point where Source physics starts jittering light wheels, and the tool tells you when it had to hold back.
+[*][b]Two sliders.[/b] Firmness and Ride height. Tick [i]Show every setting[/i] for full control of frequency, damping, travel angle, bump stops and more.
+[/list]
+
+[img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/compare.gif[/img]
+
+[h2]See it before you build it[/h2]
+The menu shows a live animation of [i]your[/i] vehicle on [i]your[/i] settings: driving over a bump, turning hard and braking, with the result in plain words.
+
+[img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/motion-preview.gif[/img]
+
+[h2]Tanks, cars, anything with wheels[/h2]
+[list]
+[*][b]Tank:[/b] every wheel spins on its own axle bearing.
+[*][b]Tank with linked sides:[/b] each side's wheels turn together like a track; drive one hub wheel per side.
+[*][b]Car:[/b] springs only, so your own steering and axle constraints keep working.
+[*][b]Optional wheel masses:[/b] set every wheel's mass from a hull to wheel ratio, or keep your own.
+[*]Big wheels, odd spacing, weight up high: it works it out.
+[/list]
+
+[h2]Made for multiplayer and build servers[/h2]
+[list]
+[*][b]Only stock GMod constraints[/b] (about 4 per wheel), so AdvDupe2 dupes paste and drive [b]even on servers without this addon[/b], rotated pastes included.
+[*][b]Zero server cost after building.[/b] No entities, no per-tick code; your vehicle is plain constraints.
+[*][b]No content to download.[/b] Lua only, about 140 KB. No dependencies.
+[*][b]Prop protection aware.[/b] Only works on props you own (CPPI), and everything it makes is undoable and counted under your constraints for cleanup.
+[*][b]Server owners:[/b] smarter_suspension_max_wheels (default 64, 0 = no limit) caps the wheels per build.
+[*]Works with any drive system that turns wheels: Wiremod, stock wheels, your own engines.
 [/list]
 
 [h2]How to use[/h2]
 [olist]
+[*]Find it under [b]Constraints > Smarter Suspension[/b] in the tool menu.
 [*]Right click the baseplate.
 [*]Left click each wheel.
-[*]Hold E and right click to build. Rebuild the same way after changing settings.
+[*]Hold E and right click to build. Change a setting? Do the same again to rebuild.
 [/olist]
 
-Full guide, settings, tuning tips and troubleshooting: [url=https://github.com/Ally-for-Hire/smarter-suspension]github.com/Ally-for-Hire/smarter-suspension[/url]
+[h2]Help and source[/h2]
+Full guide, every setting, tuning tips and troubleshooting: [url=https://github.com/Ally-for-Hire/smarter-suspension]github.com/Ally-for-Hire/smarter-suspension[/url]
+Found a bug or want a feature? Open an issue on GitHub or leave a comment below.
+
+If it saved you some elastic fiddling, a thumbs up helps other builders find it.

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Server setting `smarter_suspension_max_wheels`** (default 64, 0 = no limit): the most wheels one build may take,
+  so one click cannot spawn thousands of constraints on a public server.
+- Steam Workshop release: publishing a GitHub release now also updates the Workshop item.
+
 ## 1.4.0
 
 - **Wheel mass slider, in both menus (optional).** A hull to wheel ratio r: 0 (the default) keeps the wheels' own
