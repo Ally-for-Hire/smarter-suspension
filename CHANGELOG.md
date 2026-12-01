@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0
 
 - **Advanced settings are dropdowns, automatic until you open them.** The advanced menu keeps the simple one and adds
   every other setting as a dropdown. Closed (AUTO), the tool works it out exactly as in the simple menu; open (SET),
