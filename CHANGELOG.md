@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- If the Workshop copy and a copy in `garrysmod/addons` (a checkout or the GitHub zip) are both loaded, the console
+  says so and how to keep one: their files would otherwise mix.
+
 ## 1.7.0
 
 - **Advanced settings are dropdowns, automatic until you open them.** The advanced menu keeps the simple one and adds

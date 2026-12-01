@@ -315,6 +315,7 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 | Problem | Fix |
 | --- | --- |
 | The tool is not in the menu | Check the folder is `addons/smarter_suspension/lua/...`, not nested twice, then restart |
+| Console: "The Workshop copy and addons/... are both loaded" | Two copies mix their files. Untick the Workshop copy in the Addons menu (you stay subscribed) or delete the folder |
 | "wheel(s) roll about an axis ... off the axle line" | The wheel is rotated so it does not roll along the hull. Re-angle it and rebuild |
 | Car wheels will not steer after building | The axle bearing locks every turn except the spin. Pick **Car** under Wheels and rebuild |
 | "No axle bearings (car wheels)" | Expected with Car. Your own steering or axle constraints must hold each wheel upright |
@@ -332,6 +333,11 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 
 ## Development
 
+- **Developing while subscribed:** keep the Workshop subscription, but untick Smarter Suspension in Garry's Mod's
+  Addons menu (it lands in `cfg/addonnomount.txt` as `"3849234832" "1"`) and put your checkout in
+  `garrysmod/addons/smarter_suspension`. Only the checkout loads. With both loaded, each file comes from whichever
+  copy the engine picks, so the addon warns in the console.
+- `luajit tests/test_copies.lua` checks that warning.
 - `luajit tests/test_math.lua` checks the maths (80 checks).
 - `luajit tests/test_motion.lua` checks the motion preview model against closed-form answers.
 - `luajit tests/test_fx_smoke.lua` runs every client draw path against a strict stub of the GMod API.
