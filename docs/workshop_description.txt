@@ -15,7 +15,7 @@ Wheels picked, E + right click, and the tank drives off level:
 [*][b]It weighs your build.[/b] Everything constrained to the baseplate counts. Each wheel's spring is sized for the load it really carries, so a heavy turret at the back does not tip the hull.
 [*][b]It holds your ride height.[/b] Springs are preloaded, so the hull sits level where you built it instead of sagging.
 [*][b]It does not shake.[/b] Damping stays below the point where Source physics starts jittering light wheels, and the tool tells you when it had to hold back.
-[*][b]Three sliders.[/b] Firmness, Ride height and Travel angle. Tick [i]Show every setting[/i] for full control of frequency, damping, travel angle, bump stops and more.
+[*][b]Three sliders.[/b] Firmness, Ride height and Travel angle. Tick [i]Show every setting[/i] and open just the settings you want (frequency, damping, bump stops and more): the rest stays automatic. Hover any setting for what it does.
 [/list]
 
 [img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/compare.gif[/img]

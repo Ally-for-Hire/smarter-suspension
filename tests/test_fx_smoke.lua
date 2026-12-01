@@ -40,13 +40,15 @@ color_black = Color(0, 0, 0)
 
 local hooks = {}
 hook = { Add = function(ev, id, fn) hooks[ev .. "/" .. id] = fn end }
-local convars = { bump_height = 12, reduce_motion = 0, frequency = 1.5, damping_ratio = 0.7, equal_stiffness = 0, bias = 0,
+-- advanced cases: the dropdowns these tests turn are open (closed ones would be worked out automatically)
+local convars = { manual = "frequency damping_ratio equal_stiffness bias override_constant override_damping", bump_height = 12, reduce_motion = 0, frequency = 1.5, damping_ratio = 0.7, equal_stiffness = 0, bias = 0,
 	override_constant = 0, override_damping = 0 }
 GetConVar = function(n)
 	local key = n:gsub("^smarter_suspension_", "")
 	return {
 		GetBool = function() local v = convars[key] return v == nil or v ~= 0 end,
 		GetFloat = function() return convars[key] or 1 end,
+		GetString = function() local v = convars[key] return v == nil and "" or tostring(v) end,
 		GetDefault = function() return "1" end,
 	}
 end
@@ -74,7 +76,8 @@ local function noop() end
 vgui = { Create = function()
 	local p = { SetTall = function(self, h) self.h = h end, GetTall = function(self) return self.h or 0 end, SetCursor = noop,
 		GetWide = function() return 330 end, GetParent = function() return nil end, IsHovered = function() return true end,
-		CursorPos = function() return 120, 10 end, MouseCapture = noop, InvalidateLayout = noop }
+		CursorPos = function() return 120, 10 end, MouseCapture = noop, InvalidateLayout = noop,
+		SetVisible = function(self, v) self.visible = v end }
 	panels[#panels + 1] = p
 	return p
 end }
@@ -346,19 +349,30 @@ local function runAll(FX, label)
 	convars.crosshair = 0
 	assert(hooks["HUDShouldDraw/SmarterSuspensionFX_Crosshair"]("CHudCrosshair") == nil, label .. ": stock crosshair returns when ours is off")
 	convars.crosshair = nil
-	-- Menu controls: HEV slider, check, button, note (paint, drag, click, reset, re-layout).
+	-- Menu controls: HEV slider, check, button, dropdown (paint, drag, click, reset, re-layout, show/hide rows).
 	local pn = #panels
-	local cp = { AddItem = noop }
+	local cp = { AddItem = noop, InvalidateLayout = noop }
 	FX.Slider(cp, "Bounce frequency (Hz)", "smarter_suspension_frequency", 0.5, 4, 2)
 	FX.Check(cp, "Equal spring constants (instead of equal bounce rate) and a label long enough to wrap", "smarter_suspension_nocollide")
 	FX.Button(cp, "Build suspension", "smarter_suspension_build", true)
-	FX.Note(cp, "Lower = softer and floatier, higher = firmer with less lean. 1.3-1.8 suits most tanks.")
-	local sl, ck, bt, nt = panels[pn + 1], panels[pn + 2], panels[pn + 3], panels[pn + 4]
-	for _, p in ipairs({ sl, ck, bt, nt }) do
+	FX.Knob(cp, "frequency", "Bounce frequency")
+	local sl, ck, bt, kn = panels[pn + 1], panels[pn + 2], panels[pn + 3], panels[pn + 4]
+	kn:SetKids({ sl })
+	for _, p in ipairs({ sl, ck, bt, kn }) do
 		if p.PerformLayout then p:PerformLayout() end
 		p.Paint(p, 330, p:GetTall())
 	end
-	assert(ck:GetTall() > 24 and nt:GetTall() > 20, label .. ": check and note grow to fit wrapped text")
+	assert(ck:GetTall() > 24, label .. ": check grows to fit wrapped text")
+	assert(kn.open == true and sl.visible == true, label .. ": an open dropdown (listed in manual) shows its rows")
+	local savedManual = convars.manual
+	convars.manual = "bias"
+	kn:Think()
+	assert(kn.open == false and sl.visible == false, label .. ": a closed dropdown hides its rows")
+	kn.Paint(kn, 330, kn:GetTall())
+	kn:OnMousePressed(MOUSE_LEFT)
+	assert(lastCmd and lastCmd[1] == "smarter_suspension_knob" and lastCmd[2] == "frequency", label .. ": clicking a dropdown toggles it")
+	convars.manual = savedManual
+	kn:Think()
 	sl:OnMousePressed(MOUSE_LEFT) -- cursor at x=120 of 330 -> (110/310) of 0.5..4 = 1.74
 	assert(lastCmd and lastCmd[1] == "smarter_suspension_frequency" and lastCmd[2] == "1.74", label .. ": slider sets the convar, got " .. tostring(lastCmd and lastCmd[2]))
 	sl:OnMouseReleased()

@@ -111,6 +111,25 @@ ok(not adv.simple and adv.frequency == 0.6 and adv.angle == 30 and adv.stations[
 local legacy = SS.Plan(base, wheels, { frequency = 2 })
 ok(not legacy.simple and math.abs(legacy.stations[1].frequency - 2) < 1e-6, "no mode given = advanced")
 
+-- advanced dropdowns: closed = automatic (same as the simple menu), open = the player's value, one setting at a time
+local none = SS.Plan(base, wheels, cfg({ advanced = 1, manual = "", firmness = 50 }))
+ok(none.simple and math.abs(none.frequency - plan.frequency) < 1e-9 and none.bias == plan.bias and none.armLength == 1000,
+	"advanced with every dropdown closed builds exactly what the simple menu builds")
+local onlyF = SS.Plan(base, wheels, cfg({ advanced = 1, manual = "frequency", firmness = 50 }))
+ok(onlyF.frequency == 0.6 and onlyF.stations[1].constant ~= 50 and onlyF.armLength == 1000 and onlyF.stations[1].upLimit == nil,
+	"opening Bounce frequency uses it and leaves the rest automatic")
+local onlyB = SS.Plan(base, wheels, cfg({ advanced = 1, manual = "bias", firmness = 50 }))
+ok(onlyB.bias == 0.5 and math.abs(onlyB.frequency - plan.frequency) < 0.1 and onlyB.frequency ~= 0.6,
+	("opening the bias uses it; the frequency is still solved for it: %.2f Hz"):format(onlyB.frequency))
+local many = SS.Plan(base, wheels, cfg({ advanced = 1, manual = "arm_length bump_stop override_constant", firmness = 50 }))
+ok(many.armLength == 200 and many.stations[1].constant == 50 and many.stations[1].upLimit ~= nil
+	and math.abs(many.frequency - plan.frequency) < 1e-9, "several open dropdowns each apply, the closed ones stay automatic")
+local bumpAngle = SS.Plan(base, wheels, cfg({ advanced = 1, manual = "bump_angle", bump_height = 12, travel_angle = 0 }))
+ok(bumpAngle.angle > 0, ("opening Travel angle from bump height sets the angle: %.1f deg"):format(bumpAngle.angle))
+local simpleIgnores = SS.Plan(base, wheels, cfg({ advanced = 0, manual = "frequency arm_length", firmness = 50 }))
+ok(math.abs(simpleIgnores.frequency - plan.frequency) < 1e-9 and simpleIgnores.armLength == 1000,
+	"the simple menu ignores dropdowns left open in the advanced menu")
+
 -- the tall, narrow build on big wheels runs into the ceiling and says so
 local tall = ent(900, Vector(0, 0, 0), 20)
 local tw = {}
@@ -302,7 +321,9 @@ local rp = SS.Plan(mbase, mws, { wheel_ratio = 2 })
 local same = true
 for _, st in ipairs(rp.stations) do same = same and math.abs(st.wheelMass - share) < 1e-6 end
 ok(same and math.abs(rp.ratio - 2) < 1e-6, ("ratio 2: every wheel planned at %.1f kg, plan ratio %.2f"):format(share, rp.ratio))
-ok(SS.Plan(mbase, mws, { advanced = 0, wheel_ratio = 2 }).wheelRatio == 2, "the ratio works in the simple menu too")
+ok(SS.Plan(mbase, mws, { advanced = 0, wheel_ratio = 2 }).wheelRatio == 0, "the simple menu keeps the wheel masses")
+ok(SS.Plan(mbase, mws, { advanced = 1, manual = "wheel_ratio", wheel_ratio = 2 }).wheelRatio == 2,
+	"the ratio applies once its dropdown is open")
 for _, w in ipairs(mws) do w.Constraints = {} end
 mbase.Constraints = {}
 settle()

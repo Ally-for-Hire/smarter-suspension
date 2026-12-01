@@ -1,15 +1,19 @@
 -- Headless check of the tool menu (run: luajit tests/test_stool_panel.lua from the repo root). Loads the stool's
--- client half with a recording stand-in for cl_fx.lua and checks both menus: simple (the default) is the preview, Build,
--- Firmness / Ride height / Travel angle and the wheel choice with one line of text; advanced shows every setting, and
--- the checkbox rebuilds the panel in place.
+-- client half with a recording stand-in for cl_fx.lua and checks both menus. Simple (the default): the preview, Build,
+-- Firmness / Ride height / Travel angle and the wheel choice. Advanced: the same plus a dropdown for every setting the
+-- server can work out (sv_core.lua SS.Knobs), automatic until opened. Neither menu has text blocks: every control
+-- explains itself in a hover tooltip.
 local Mo = dofile("lua/smarter_suspension/motion.lua")
 
-local cv = { smarter_suspension_advanced = 0, smarter_suspension_show_labels = 1 }
+local cv = { smarter_suspension_advanced = 0, smarter_suspension_show_labels = 1, smarter_suspension_manual = "" }
 GetConVar = function(n)
-	return { GetBool = function() return (cv[n] or 0) ~= 0 end, GetFloat = function() return cv[n] or 0 end }
+	return { GetBool = function() return (tonumber(cv[n]) or 0) ~= 0 end, GetFloat = function() return tonumber(cv[n]) or 0 end,
+		GetString = function() return tostring(cv[n] or "") end }
 end
-local callbacks = {}
+RunConsoleCommand = function(n, v) cv[n] = v end
+local callbacks, commands = {}, {}
 cvars = { AddChangeCallback = function(name, fn) callbacks[name] = fn end }
+concommand = { Add = function(name, fn) commands[name] = fn end }
 SERVER, CLIENT = false, true
 IsValid = function(x) return x ~= nil end
 language = { Add = function() end }
@@ -17,11 +21,17 @@ net = { Receive = function() end }
 notification = { AddLegacy = function() end }
 TOOL = {}
 
-local log -- every control the panel adds, in order: { kind, label, cvar, lo, hi, describe }
-local function rec(kind) return function(_, label, cvar, lo, hi, dec, describe) log[#log + 1] = { kind, label, cvar, lo, hi, describe } end end
+local log -- every control the panel adds, in order: { kind, label, cvar, lo, hi, describe, panel = fake panel }
+local function rec(kind)
+	return function(_, label, cvar, lo, hi, dec, describe)
+		local p = { SetTooltip = function(self, t) self.tip = t end, SetKids = function(self, k) self.kids = k end }
+		log[#log + 1] = { kind, label, cvar, lo, hi, describe, panel = p }
+		return p
+	end
+end
 SmarterSuspensionFX = {
 	Motion = Mo, Header = rec("header"), Section = rec("section"), Button = rec("button"), Check = rec("check"),
-	Slider = rec("slider"), Note = rec("note"),
+	Slider = rec("slider"), Knob = rec("knob"),
 }
 local panel = { ClearControls = function() log = {} end }
 controlpanel = { Get = function(mode) return mode == "smarter_suspension" and panel or nil end }
@@ -30,73 +40,78 @@ dofile("lua/weapons/gmod_tool/stools/smarter_suspension.lua")
 
 local fails, checks = 0, 0
 local function ok(c, msg) checks = checks + 1 if not c then fails = fails + 1 print("FAIL " .. msg) end end
-
-local function sliders()
+local function of(kind)
 	local out = {}
-	for _, e in ipairs(log) do if e[1] == "slider" then out[#out + 1] = e end end
+	for _, e in ipairs(log) do if e[1] == kind then out[#out + 1] = e end end
 	return out
 end
+local function allTipped(menu)
+	for _, e in ipairs(log) do
+		if e[1] ~= "header" and e[1] ~= "section" then
+			ok(type(e.panel.tip) == "string" and #e.panel.tip > 10, ("%s: %s %q has a hover tooltip"):format(menu, e[1], e[2] or ""))
+		end
+	end
+end
 
--- every setting the server reads exists as a client convar, including the two new ones
-for _, k in ipairs({ "advanced", "firmness", "frequency", "ride_offset" }) do ok(TOOL.ClientConVar[k] ~= nil, "convar " .. k) end
 ok(TOOL.ClientConVar.advanced == "0" and TOOL.ClientConVar.firmness == "50", "menu starts simple, balanced")
+ok(TOOL.ClientConVar.manual == "", "every advanced dropdown starts closed (automatic)")
+ok(TOOL.ClientConVar.wheel_ratio == "0", "wheel mass ratio starts off (keeps the wheels' own masses)")
 
--- simple: show, don't tell. Three ride sliders (each describes itself live), one line of steps, no Hz anywhere
+-- simple
 log = {}
 TOOL.BuildCPanel(panel)
-local simple = sliders()
+local simple = of("slider")
 ok(#simple == 3 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
 	and simple[3][3] == "smarter_suspension_travel_angle", "simple menu: exactly Firmness, Ride height, Travel angle")
-local notes, buttons, displayBox = 0, 0, false
+ok(#of("note") == 0 and #of("knob") == 0, "simple menu: no text blocks, no dropdowns")
+ok(#of("button") == 2, "simple menu: Build and Remove")
+local wc, hasBox, sockets = {}, false, false
 for _, e in ipairs(log) do
-	if e[1] == "note" then notes = notes + 1 end
-	if e[1] == "button" then buttons = buttons + 1 end
-	if e[1] == "check" and e[3] == "smarter_suspension_sounds" then displayBox = true end
-end
-ok(notes <= 1, ("simple menu has at most one line of text: %d notes"):format(notes))
-ok(buttons == 2 and not displayBox, "simple menu: Build and Remove only, no Display section")
-ok(TOOL.ClientConVar.wheel_ratio == "0", "wheel mass ratio starts off (keeps the wheels' own masses)")
-local hasBox = false
-for _, e in ipairs(log) do
+	if e[1] == "check" and e[3] == "smarter_suspension_axles" then wc[e[4]] = e[2] end
 	if e[1] == "check" and e[3] == "smarter_suspension_advanced" then hasBox = true end
+	if e[1] == "check" and e[3] == "smarter_suspension_sounds" then ok(false, "simple menu has no Display section") end
+	if (e.panel.tip or ""):find("ball socket", 1, true) then sockets = true end
 	ok(not (e[2] or ""):find("Hz"), "simple menu never says Hz: " .. tostring(e[2]))
 end
-ok(hasBox, "simple menu offers the advanced checkbox")
--- both menus: the Wheels choice (car 0 / tank 1 / linked 2) and an opening note that names the ball socket
-local function wheelChoices()
-	local got, said = {}, false
-	for _, e in ipairs(log) do
-		if e[1] == "check" and e[3] == "smarter_suspension_axles" then got[e[4]] = e[2] end
-		if e[1] == "note" and (e[2] or ""):find("ball socket", 1, true) then said = true end
-	end
-	return got, said
-end
-local wc, said = wheelChoices()
 ok(wc[0] and wc[1] and wc[2] and wc[0]:find("Car") and wc[2]:find("linked"), "simple menu: car, tank and linked choices")
-ok(not said, "simple menu leaves the ball-socket explanation to the advanced menu")
-ok(TOOL.ClientConVar.axles == "1", "wheels default: tank bearings")
--- the Firmness description is short, live and names the lean
-local say = simple[1][6]
+ok(sockets, "hovering Tank says it builds a ball socket")
+ok(hasBox, "simple menu offers the advanced checkbox")
+allTipped("simple")
 for v = 0, 100, 10 do
-	local t = say(v)
+	local t = simple[1][6](v)
 	ok(#t <= 40 and t:find("leans"), ("firmness %d says %q"):format(v, t))
 end
 
--- advanced: every ride and geometry setting, built by ticking the checkbox (callback rebuilds the same panel)
+-- advanced: a dropdown for every knob the server knows, each with rows to show once opened
+local knobs = {}
+local src = io.open("lua/smarter_suspension/sv_core.lua"):read("*a")
+for name in src:match("SS%.Knobs = (%b{})"):gmatch('{ "([%w_]+)"') do knobs[#knobs + 1] = name end
+ok(#knobs >= 15, ("found the server's knobs: %d"):format(#knobs))
 cv.smarter_suspension_advanced = 1
 ok(callbacks.smarter_suspension_advanced ~= nil, "checkbox has a rebuild callback")
 callbacks.smarter_suspension_advanced()
-local adv = sliders()
+local menuKnobs = {}
+for _, e in ipairs(of("knob")) do
+	menuKnobs[e[2]] = e
+	ok(e.panel.kids and #e.panel.kids >= 1, "dropdown " .. e[2] .. " has rows to show")
+end
+for _, name in ipairs(knobs) do ok(menuKnobs[name] ~= nil, "advanced menu has a dropdown for " .. name) end
+ok(#of("knob") == #knobs, ("one dropdown per knob: %d vs %d"):format(#of("knob"), #knobs))
+ok(#of("note") == 0, "advanced menu: no text blocks")
 local names = {}
-for _, e in ipairs(adv) do names[e[3]:gsub("smarter_suspension_", "")] = true end
-for _, k in ipairs({ "frequency", "damping_ratio", "rdamping", "bias", "travel_angle", "ride_offset", "arm_length", "wheel_ratio",
-	"spring_length", "up_limit", "droop_limit", "override_constant", "override_damping", "override_preload" }) do
+for _, e in ipairs(of("slider")) do names[e[3]:gsub("smarter_suspension_", "")] = true end
+for _, k in ipairs({ "firmness", "frequency", "damping_ratio", "rdamping", "bias", "travel_angle", "ride_offset", "arm_length",
+	"wheel_ratio", "spring_length", "up_limit", "droop_limit", "override_constant", "override_damping", "override_preload" }) do
 	ok(names[k], "advanced menu has " .. k)
 end
-ok(not names.firmness, "advanced menu drops Firmness")
-wc, said = wheelChoices()
-ok(wc[0] and wc[1] and wc[2] and said, "advanced menu: the same three wheel choices and the ball-socket note")
-ok(#adv > #simple + 10, ("advanced has many more sliders: %d vs %d"):format(#adv, #simple))
+allTipped("advanced")
+
+-- opening and closing dropdowns
+commands.smarter_suspension_knob(nil, nil, { "frequency" })
+commands.smarter_suspension_knob(nil, nil, { "bias" })
+ok(cv.smarter_suspension_manual == "frequency bias", "opening two dropdowns lists both: " .. cv.smarter_suspension_manual)
+commands.smarter_suspension_knob(nil, nil, { "frequency" })
+ok(cv.smarter_suspension_manual == "bias", "closing one leaves the other: " .. cv.smarter_suspension_manual)
 
 print(("%d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

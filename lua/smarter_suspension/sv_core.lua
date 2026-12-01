@@ -152,22 +152,38 @@ local function num(cfg, key)
 	return tonumber(v) or SS.Defaults[key]
 end
 
--- Simple mode (advanced = 0): firmness, ride_offset and the travel angle (travel_angle, or auto_angle + bump_height)
--- come from the player, the same values the advanced menu sets. Everything else takes the tested
--- value; the frequency is solved per vehicle in SS.Plan and the spring grows to fit its preload.
-SS.TuneCache, SS.TuneCacheSize = {}, 0 -- simple-mode frequency and bias per vehicle geometry + firmness
-
-local SIMPLE_FIXED = {
-	damping_ratio = SSMotion.SIMPLE.zeta, mode = 1, bias = 0, rdamping = 1,
-	arm_length = 1000, spring_length = 100, radius = 0, nocollide = 1, up_limit = 0, cap_com = 0, droop_limit = 0,
-	override_constant = 0, override_damping = 0, override_preload = -1,
+-- Automatic unless the player opens it. Every setting of the advanced menu is a dropdown (a "knob"): closed, the tool
+-- works it out (the same values as the simple menu); open, the player's value is used. cfg.manual lists the open
+-- knobs ("frequency bias ..."); the simple menu (advanced = 0) opens none. Firmness, ride_offset, travel_angle and
+-- axles are always the player's. Frequency and bias are solved per vehicle in SS.Plan, the spring length grows to fit
+-- its preload. Callers that send advanced = 1 and no manual list (old scripts) keep every value as given.
+SS.TuneCache, SS.TuneCacheSize = {}, 0 -- solved frequency and bias per vehicle geometry + firmness
+SS.Knobs = {
+	{ "frequency" }, { "damping_ratio", auto = { damping_ratio = SSMotion.SIMPLE.zeta } },
+	{ "rdamping", auto = { rdamping = 1 } }, { "bias" }, { "equal_stiffness", auto = { mode = 1 } },
+	{ "wheel_ratio", auto = { wheel_ratio = 0 } },
+	{ "bump_angle", auto = { auto_angle = 0 }, open = { auto_angle = 1 } },
+	{ "radius", auto = { radius = 0 } }, { "arm_length", auto = { arm_length = 1000 } }, { "spring_length" },
+	{ "bump_stop", auto = { up_limit = 0, cap_com = 0 } }, { "droop", auto = { droop_limit = 0 } },
+	{ "override_constant", auto = { override_constant = 0 } }, { "override_damping", auto = { override_damping = 0 } },
+	{ "override_preload", auto = { override_preload = -1 } },
+	{ "direction", auto = { flip_front = 0, swap_axes = 0 } }, { "nocollide", auto = { nocollide = 1 } },
 }
+-- Returns the settings to build with and the set of automatic knobs (nil: every value as given).
 function SS.Effective(cfg)
-	if num(cfg, "advanced") ~= 0 then return cfg, false end
-	local out = {}
+	local advanced = num(cfg, "advanced") ~= 0
+	if advanced and type(cfg.manual) ~= "string" then return cfg, nil end
+	local open = {}
+	if advanced then for k in cfg.manual:gmatch("[%w_]+") do open[k] = true end end
+	local out, auto = {}, {}
 	for k, v in pairs(cfg) do out[k] = v end
-	for k, v in pairs(SIMPLE_FIXED) do out[k] = v end
-	return out, true
+	for _, knob in ipairs(SS.Knobs) do
+		local name = knob[1]
+		local set = open[name] and knob.open or not open[name] and knob.auto
+		if not open[name] then auto[name] = true end
+		for k, v in pairs(set or {}) do out[k] = v end
+	end
+	return out, auto
 end
 
 -- Builds the full plan without touching anything. Returns plan or nil, reason.
@@ -235,8 +251,9 @@ function SS.Links(xs, ys)
 end
 
 function SS.Plan(base, wheels, cfg)
-	local simple
-	cfg, simple = SS.Effective(cfg or {})
+	local auto
+	cfg, auto = SS.Effective(cfg or {})
+	local solveF, solveB = auto and auto.frequency, auto and auto.bias
 	if not IsValid(base) or not IsValid(base:GetPhysicsObject()) then return nil, "Select a baseplate (right click)." end
 	if IsValid(base:GetParent()) then return nil, "The baseplate is parented; pick the physical baseplate." end
 	local list, wheelSet = {}, {}
@@ -282,11 +299,14 @@ function SS.Plan(base, wheels, cfg)
 		xs[i], ys[i] = d:Dot(fwd), d:Dot(right)
 	end
 	local frequency, firmLimited = math_max(0.1, num(cfg, "frequency")), false
-	if simple then
+	if solveF or solveB then
 		-- the frequency that gives the chosen hard-turn lean on this vehicle's own geometry, and the firmest rear
-		-- that costs no ride (motion.lua M.simpleTune); cached, since the tool re-plans every 0.4 s while held
+		-- that costs no ride (motion.lua M.simpleTune), each unless the player set it; cached, since the tool re-plans
+		-- every 0.4 s while held
 		local tick = (engine and engine.TickInterval and engine.TickInterval()) or (1 / 66)
-		local zs, wms, key = {}, {}, { ("%.0f|%g|%.3f"):format(mass, num(cfg, "firmness"), tick) }
+		local fixF, fixB = not solveF and frequency or nil, not solveB and num(cfg, "bias") or nil
+		local zs, wms, key = {}, {}, { ("%.0f|%g|%.3f|%g|%g|%s|%s"):format(mass, num(cfg, "firmness"), tick,
+			num(cfg, "damping_ratio"), num(cfg, "mode"), tostring(fixF), tostring(fixB)) }
 		for i, w in ipairs(list) do
 			zs[i], wms[i] = (centersL[i] - comL):Dot(up), wheelMasses[i]
 			key[#key + 1] = ("%.0f,%.0f,%.0f,%.0f,%.0f"):format(xs[i], ys[i], zs[i], radii[i], wms[i])
@@ -296,7 +316,7 @@ function SS.Plan(base, wheels, cfg)
 		if not hit then
 			local function build(f, b)
 				local p = SSMath.plan({ xs = xs, ys = ys, sprungMass = mass, gravity = gravity, frequency = f,
-					dampingRatio = num(cfg, "damping_ratio"), mode = 1, bias = b, travelAngle = 0, rideOffset = 0,
+					dampingRatio = num(cfg, "damping_ratio"), mode = num(cfg, "mode"), bias = b, travelAngle = 0, rideOffset = 0,
 					overrideConstant = 0, overrideDamping = 0, overridePreload = -1 })
 				local veh = { mass = mass, h = 0, stations = {} }
 				for i, s in ipairs(p.stations) do
@@ -305,14 +325,14 @@ function SS.Plan(base, wheels, cfg)
 				end
 				return veh
 			end
-			local f, b = SSMotion.simpleTune(build, num(cfg, "firmness"))
+			local f, b = SSMotion.simpleTune(build, num(cfg, "firmness"), fixF, fixB)
 			hit = { f = f, b = b }
 			SS.TuneCacheSize = SS.TuneCacheSize + 1
 			if SS.TuneCacheSize > 64 then SS.TuneCache, SS.TuneCacheSize = {}, 1 end
 			SS.TuneCache[key] = hit
 		end
 		frequency, cfg.bias = hit.f, hit.b
-		firmLimited = frequency >= SSMotion.SIMPLE.fmax - 1e-6 and num(cfg, "firmness") > 0
+		firmLimited = solveF and frequency >= SSMotion.SIMPLE.fmax - 1e-6 and num(cfg, "firmness") > 0
 	end
 	local result = SSMath.plan({
 		xs = xs, ys = ys, sprungMass = mass, gravity = gravity,
@@ -333,7 +353,7 @@ function SS.Plan(base, wheels, cfg)
 	local plan = {
 		base = base, wheels = list, forward = fwd, up = up, right = right, angle = angle,
 		comL = comL, baseComL = baseComL, mass = mass, parts = parts, parented = parented,
-		gravity = gravity, unsupported = result.unsupported, warnings = {}, stations = {}, simple = simple,
+		gravity = gravity, unsupported = result.unsupported, warnings = {}, stations = {}, simple = auto ~= nil, auto = auto,
 		frequency = frequency, bias = num(cfg, "bias"),
 		travelL = travelL, armL = armL, wheelRatio = wheelRatio,
 		armLength = math_max(50, num(cfg, "arm_length")),
@@ -408,8 +428,8 @@ function SS.Plan(base, wheels, cfg)
 			preload = s.preload, frequency = s.frequency, zeta = s.zeta,
 			upLimit = limit, droopLimit = droop > 0 and droop or nil,
 		}
-		if simple then
-			-- simple mode never asks for a spring length: it grows to keep the preload under 70% of it
+		if auto and auto.spring_length then
+			-- an automatic spring length grows to keep the preload under 70% of it
 			plan.springLength = math_max(plan.springLength, math.ceil(s.preload / 0.7))
 		elseif s.preload > plan.springLength * 0.8 then
 			plan.warnings[#plan.warnings + 1] = "Preload is close to the spring length; raise Spring length."

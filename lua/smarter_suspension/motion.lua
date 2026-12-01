@@ -306,12 +306,13 @@ end
 -- and dives and settles within 10% of bias 0. build(f, bias) returns the vehicle planned at that frequency and bias.
 -- Returns frequency, bias.
 M.SIMPLE.biases = { -0.75, -0.5, -0.25 }
-function M.simpleTune(build, firmness)
+function M.simpleTune(build, firmness, fixF, fixB)
 	local lean = M.targetLean(firmness)
 	local function at(b)
-		local f = M.solveFrequency(build(1, b), lean)
+		local f = fixF or M.solveFrequency(build(1, b), lean)
 		return f, build(f, b)
 	end
+	if fixB then return (at(fixB)), fixB end -- the player set the bias: only the frequency is solved
 	local f0, v0 = at(0)
 	local base = M.metrics(v0, { bump = 12 })
 	for _, b in ipairs(M.SIMPLE.biases) do

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Advanced settings are dropdowns, automatic until you open them.** The advanced menu keeps the simple one and adds
+  every other setting as a dropdown. Closed (AUTO), the tool works it out exactly as in the simple menu; open (SET),
+  your value is used. Change only what you care about and leave the rest to the tool. Frequency and front/rear
+  balance are each still solved when only the other is set.
+- **No text blocks in the menu.** Every control explains itself in a hover tooltip.
+- The simple menu now always keeps the wheels' own masses; the wheel mass ratio applies only while its dropdown is
+  open.
+
 ## 1.6.0
 
 - **A much shorter simple menu.** It now has the preview, Build and Remove, Firmness, Ride height, Travel angle

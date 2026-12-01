@@ -45,6 +45,13 @@ local function cvNum(name, default)
 	local cv = GetConVar("smarter_suspension_" .. name)
 	return cv and cv:GetFloat() or default
 end
+-- Is this advanced dropdown open (the player sets it)? Closed ones, and all of them in the simple menu, are automatic.
+local function manualOpen(name)
+	if cvNum("advanced", 0) == 0 then return false end
+	local cv = GetConVar("smarter_suspension_manual")
+	local list = cv and cv:GetString() or ""
+	return (" " .. list .. " "):find(" " .. name .. " ", 1, true) ~= nil
+end
 
 -- HL2 interface sounds (all base game).
 local function snd(name, pitch, vol)
@@ -933,28 +940,31 @@ local function vehicleFromView(v)
 	return veh
 end
 
-local function simpleMode() return cvNum("advanced", 0) == 0 end
-
-local function exampleKey()
-	if simpleMode() then return ("simple|%g"):format(cvNum("firmness", 50)) end
-	return ("%g|%g|%g|%g|%g|%g"):format(cvNum("frequency", 3), cvNum("damping_ratio", 0.45), cvNum("equal_stiffness", 0),
-		cvNum("bias", 0), cvNum("override_constant", 0), cvNum("override_damping", 0))
+-- The example tank's settings: each one the player's if its dropdown is open, else automatic (sv_core.lua SS.Knobs).
+local function exampleSettings()
+	local f = manualOpen("frequency") and mclamp(cvNum("frequency", 3), 0.1, 10) or nil
+	local b = manualOpen("bias") and cvNum("bias", 0) or nil
+	return f, b, manualOpen("damping_ratio") and cvNum("damping_ratio", 0.45) or Motion.SIMPLE.zeta,
+		manualOpen("equal_stiffness") and cvNum("equal_stiffness", 0) ~= 0 and SSMath.MODE_STIFFNESS or SSMath.MODE_FREQUENCY,
+		manualOpen("override_constant") and cvNum("override_constant", 0) or 0,
+		manualOpen("override_damping") and cvNum("override_damping", 0) or 0
 end
 
--- The example tank on the current settings. Simple mode solves its frequency from Firmness exactly as the server
--- does for a real vehicle (sv_core.lua SS.Plan), so the preview matches what Build will make.
+local function exampleKey()
+	local f, b, z, mode, oc, od = exampleSettings()
+	return ("%g|%s|%s|%g|%g|%g|%g"):format(cvNum("firmness", 50), tostring(f), tostring(b), z, mode, oc, od)
+end
+
+-- The example tank on the current settings. Frequency and bias are solved from Firmness exactly as the server does for
+-- a real vehicle (sv_core.lua SS.Plan) unless their dropdowns are open, so the preview matches what Build will make.
 local function exampleVehicle()
-	if simpleMode() then
-		local function build(f, b)
-			return Motion.example(SSMath.plan, { frequency = f, damping_ratio = Motion.SIMPLE.zeta,
-				mode = SSMath.MODE_FREQUENCY, bias = b, override_constant = 0, override_damping = 0 })
-		end
-		return build(Motion.simpleTune(build, cvNum("firmness", 50)))
+	local f, b, z, mode, oc, od = exampleSettings()
+	local function build(ff, bb)
+		return Motion.example(SSMath.plan, { frequency = ff, damping_ratio = z, mode = mode, bias = bb,
+			override_constant = oc, override_damping = od })
 	end
-	return Motion.example(SSMath.plan, {
-		frequency = mclamp(cvNum("frequency", 3), 0.1, 10), damping_ratio = cvNum("damping_ratio", 0.45),
-		mode = cvNum("equal_stiffness", 0) ~= 0 and SSMath.MODE_STIFFNESS or SSMath.MODE_FREQUENCY, bias = cvNum("bias", 0),
-		override_constant = cvNum("override_constant", 0), override_damping = cvNum("override_damping", 0) })
+	if f and b then return build(f, b) end
+	return build(Motion.simpleTune(build, cvNum("firmness", 50), f, b))
 end
 FX.Motion = Motion -- the menu's Firmness description reads the target lean from it
 
@@ -1409,6 +1419,54 @@ function FX.Check(cp, label, cvar, value)
 	return p
 end
 
+-- An advanced dropdown header. Closed: AUTO, the tool works the setting out. Click: the setting becomes the player's
+-- (SET) and the rows given to SetKids show under it. Toggling goes through smarter_suspension_knob (the stool).
+function FX.Knob(cp, name, label)
+	local p = vgui.Create("DPanel")
+	p:SetTall(30)
+	p:SetCursor("hand")
+	p.kids = {}
+	local tri = { { x = 0, y = 0 }, { x = 0, y = 0 }, { x = 0, y = 0 } } -- reused every frame
+	function p:Sync()
+		local open = manualOpen(name)
+		if open == self.open then return end
+		self.open = open
+		for _, k in ipairs(self.kids) do
+			if IsValid(k) then
+				local row = k:GetParent() -- DForm wraps each item in a padded row: hide the row, not just the control
+				if IsValid(row) and row ~= cp then row:SetVisible(open) else k:SetVisible(open) end
+			end
+		end
+		cp:InvalidateLayout()
+	end
+	function p:SetKids(kids) self.kids, self.open = kids, nil self:Sync() end
+	p.Think = p.Sync
+	function p:OnMousePressed(code)
+		if code ~= MOUSE_LEFT then return end
+		snd(self.open and "common/wpn_hudoff" or "common/wpn_select", 100, 0.25)
+		RunConsoleCommand("smarter_suspension_knob", name)
+	end
+	p.Paint = function(self, w, h)
+		local hov = hoverOf(self)
+		local open = self.open
+		hevBox(w, h, hov, open and 22 or 0)
+		local cx, cy = 16, h / 2
+		if open then -- pointing down
+			tri[1].x, tri[1].y, tri[2].x, tri[2].y, tri[3].x, tri[3].y = cx - 5, cy - 3, cx + 5, cy - 3, cx, cy + 4
+		else -- pointing right
+			tri[1].x, tri[1].y, tri[2].x, tri[2].y, tri[3].x, tri[3].y = cx - 3, cy - 5, cx + 4, cy, cx - 3, cy + 5
+		end
+		draw.NoTexture()
+		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, open and 255 or 150)
+		surface.DrawPoly(tri)
+		draw.SimpleText(string.upper(label), "SSHL_MenuSub", 30, cy, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		draw.SimpleText(open and "SET" or "AUTO", "SSHL_MenuNote", w - 10, cy, open and AMBER or ca(AMBER, 110),
+			TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+	end
+	cp:AddItem(p)
+	return p
+end
+
 -- describe(value) -> a short plain sentence of what the value will do, shown live under the label.
 function FX.Slider(cp, label, cvar, lo, hi, dec, describe)
 	local SEGS = 32
@@ -1459,25 +1517,6 @@ function FX.Slider(cp, label, cvar, lo, hi, dec, describe)
 			local lit = (i + 0.5) / SEGS <= frac or (i == 0 and frac > 0)
 			if lit then surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 255) else surface.SetDrawColor(MENU_DIM.r, MENU_DIM.g, MENU_DIM.b, 255) end
 			surface.DrawRect(10 + i * (sw + gap), h - 16, mmax(1, sw), 8)
-		end
-	end
-	cp:AddItem(p)
-	return p
-end
-
-function FX.Note(cp, text)
-	local p = vgui.Create("DPanel")
-	p:SetTall(20)
-	function p:PerformLayout()
-		local h = #wrap(text, "SSHL_MenuNote", self:GetWide() - 26) * 20 + 12
-		if self:GetTall() ~= h then self:SetTall(h) local par = self:GetParent() if par then par:InvalidateLayout() end end
-	end
-	p.Paint = function(_, w, h)
-		draw.RoundedBox(6, 0, 1, w, h - 2, MENU_BG)
-		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 140)
-		surface.DrawRect(4, 6, 3, h - 12)
-		for i, l in ipairs(wrap(text, "SSHL_MenuNote", w - 26)) do
-			draw.SimpleText(l, "SSHL_MenuNote", 14, 6 + (i - 1) * 20, MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		end
 	end
 	cp:AddItem(p)

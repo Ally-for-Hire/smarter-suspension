@@ -80,7 +80,7 @@ The HUD warns as well. Springs barely change this: wider-set wheels or lower wei
 ## Features
 
 - **Three sliders.** Firmness, Ride height and Travel angle; the tool solves the springs, damping and front/rear balance for your
-  build. Tick **Show every setting** for full control.
+  build. Tick **Show every setting** and open only the dropdowns you want to set: the rest stays automatic.
 - **Reads real masses.** Everything physically constrained to the baseplate counts; parented props are ignored
   (they carry no physical weight). Each wheel's load is split around the true centre of mass.
 - **Holds your ride height.** Springs are preloaded so the hull settles where you built it, level.
@@ -188,11 +188,12 @@ sprung centre of mass. Spring `k = m (2 pi f)^2`, damping `c = 2 zeta sqrt(k m)`
 
 ## Settings
 
-All settings are in the tool menu, under the motion preview (see [See it move](#see-it-move)). Each slider shows what
-its value will do as you drag it. Right click any slider to reset it.
+All settings are in the tool menu, under the motion preview (see [See it move](#see-it-move)). There is no text to
+read: each slider shows what its value will do as you drag it, and every control explains itself when you hover over
+it. Right click any slider to reset it.
 
-**The menu starts simple:** the preview, Build and Remove, three sliders and the Wheels choice. No paragraphs to read:
-every slider says what its value does as you drag it. Everything else is under **Show every setting**.
+**The menu starts simple:** the preview, Build and Remove, three sliders and the Wheels choice. Everything else is
+under **Show every setting**.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -209,7 +210,7 @@ The front/rear balance is automatic too: the rear is made as firm as it can be w
 more dive), because a firmer rear stops a tracked vehicle turning sooner when you let go of the steering.
 
 Under them, **Wheels** picks Tank (each wheel on its own), Tank with each side linked, or Car (no axle bearings); see
-[What it builds](#what-it-builds). In the advanced menu it also holds the optional **Wheel mass** slider, a hull to wheel
+[What it builds](#what-it-builds). The advanced menu adds an optional **Wheel mass** dropdown, a hull to wheel
 ratio r:
 
 | Wheel mass (hull to wheel ratio) | What happens on build |
@@ -223,32 +224,35 @@ the wheels outweigh their share of hull and bumps shove it around. Undoing the b
 **Remove** leaves the masses as they are. Dupes keep the new masses through the shared `mass` modifier, which the
 tool registers when no weight tool has.
 
-**Show every setting (advanced)** opens the full menu below. Its values are used only while it is ticked.
+**Show every setting (advanced)** keeps the simple menu and adds every other setting as a dropdown. A closed
+dropdown says **AUTO**: the tool works that setting out, exactly as the simple menu does. Click it to open it (**SET**)
+and set it yourself; close it again to hand it back. So you change only what you care about and the rest stays
+automatic. With every dropdown closed, a build is the same as a simple-menu build.
 
-| Setting | Default | What it does |
+| Dropdown | Automatic (closed) | Open: you set |
 | --- | --- | --- |
-| **Ride** | | |
-| Bounce frequency (Hz) | 3.0 | Lower is softer and floatier, higher is firmer with less lean |
-| Damping ratio | 0.45 | 0.45 settles a bump in about one quick bounce |
-| Relative damping | 1.0 | Extra damping of all relative wheel and hull motion |
-| Front stiffness bias | 0 | + stiffens the front and softens the rear; the hull stays level either way |
-| Equal spring constants | off | Off: every wheel bounces at the same rate. On: same constant everywhere |
+| **Springs** | | |
+| Bounce frequency | Solved from Firmness for your vehicle | Bounce rate in Hz (replaces Firmness) |
+| Damping | 0.45 | Damping ratio |
+| Relative damping | 1.0 | Extra damping of relative wheel and hull motion |
+| Front / rear balance | Firmest rear that costs no ride | Front stiffness bias (+ front firmer); the hull stays level either way |
+| Spring rule | Same bounce rate on every wheel | Tick for the same spring constant everywhere |
+| Wheel mass | Wheels keep their masses | Hull to wheel mass ratio (see above) |
 | **Geometry** | | |
-| Travel angle | 0 | Wheels move backwards as they rise, like trailing arms |
-| Set travel angle from bump height | off | Derives the angle from the bump height and wheel radius |
-| Design bump height | 12 | Bump the angle is designed for |
-| Wheel radius | 0 (auto) | Override the measured radius |
-| Ride height | 0 | Raise (+) or lower (-) the hull from where you built it |
-| Arm length | 1000 | Length of the invisible locating ropes; longer gives straighter travel |
-| Spring length | 100 | Length of the spring constraint |
-| Flip front / Swap axes | off | Fix the direction if the tool reads the hull sideways or backwards |
-| No-collide wheels with baseplate and each other | on | Also no-collides wheels that touch each other (overlapping road wheels) |
+| Travel angle from bump height | Off: the Travel angle slider is used | Design bump height; the angle is derived from it and the wheel radius |
+| Wheel radius | Measured from each wheel | One radius for every wheel |
+| Arm length | 1000 | Length of the invisible locating ropes; shorter swings the wheel in an arc |
+| Spring length | Sized to fit the preload | Length of the spring constraint |
+| Front direction | Found from the wheel layout | Flip front / swap axes, if the arrow on the baseplate is wrong |
+| No-collide | On (also wheels that touch each other) | Turn it off when wheels must touch the hull |
 | **Travel limits** | | |
-| Bump stop | 0 (off) | Maximum up travel, adds one rope per wheel |
-| Cap up travel at the mass centre | off | |
-| Droop | 0 (off) | Maximum down travel, adds one rope per wheel |
-| **Manual overrides** | | Spring constant, damping and preload for all wheels (0 or -1 = automatic) |
-| **Display** | | Advanced menu only. Lines, aim card, ghost wheels, sounds, Half-Life crosshair, still pictures instead of the moving preview, HUD size |
+| Bump stop | Off | Maximum up travel (one rope per wheel); optionally capped at the hull's mass centre |
+| Droop | Off | Maximum down travel (one rope per wheel) |
+| **Manual overrides** | | |
+| Spring constant / Damper / Preload | From mass, bounce rate and ride height | The same value on every wheel |
+
+**Display** (advanced menu only): lines, aim card, ghost wheels, sounds, Half-Life crosshair, still pictures
+instead of the moving preview, HUD size.
 
 ## Tuning
 
