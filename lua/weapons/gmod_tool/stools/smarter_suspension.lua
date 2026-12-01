@@ -431,8 +431,8 @@ if CLIENT then
 		check(cp, "Flip front direction", "smarter_suspension_flip_front")
 		check(cp, "Swap forward/side axes (if the yellow arrow points sideways)", "smarter_suspension_swap_axes")
 		note(cp, "Use these two only if the arrow on the baseplate points the wrong way.")
-		check(cp, "No-collide wheels with baseplate", "smarter_suspension_nocollide")
-		note(cp, "Keeps wheels from snagging on the hull. Leave it on unless wheels must touch the hull.")
+		check(cp, "No-collide wheels with baseplate and each other", "smarter_suspension_nocollide")
+		note(cp, "Keeps wheels from snagging on the hull or rubbing on each other (rubbing wheels tilt a hull with a travel angle). Leave it on unless wheels must touch the hull.")
 
 		section(cp, "04", "Travel limits (+1 rope each)")
 		rideSlider(cp, "Bump stop: max up travel (0 = off)", "up_limit", 0, 100, 1)

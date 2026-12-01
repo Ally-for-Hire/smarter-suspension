@@ -226,5 +226,41 @@ local removedN = SS.Remove(base, wheels)
 ok(not steer.removed and count(isLink) == 0 and count(function(c) return c.Type == "Rope" or c.Type == "Elastic" end) == 0,
 	("remove: ropes, springs and links gone, own socket kept (%d removed)"):format(removedN))
 
+-- touching wheels (95-unit discs 80 apart, as in the native drift test) are no-collided pair by pair
+local tbase = ent(1060, Vector(0, 0, 0), 20)
+local tws = {}
+for _, p in ipairs({ { 80, -112 }, { 0, -112 }, { -80, -112 }, { 80, 112 }, { 0, 112 }, { -80, 112 } }) do
+	tws[#tws + 1] = ent(88, Vector(p[1], p[2], -20), 47.5)
+end
+for _, e in ipairs({ tbase, unpack(tws) }) do
+	e.GetAngles = function() return {} end
+	e.SetPos, e.SetAngles = function() end, function() end
+	e:GetPhysicsObject().Wake = function() end
+end
+local function ncPairs()
+	local n, seen = 0, {}
+	for _, w in ipairs(tws) do
+		for _, c in pairs(w.Constraints) do
+			if not seen[c] and c.Type == "NoCollide" and c.Ent1 ~= tbase and c.Ent2 ~= tbase then n = n + 1 end
+			seen[c] = true
+		end
+	end
+	return n
+end
+local tpl = SS.Plan(tbase, tws, {})
+ok(#tpl.touching == 4 and #SS.Touching({ Vector(0, 0, 0), Vector(100, 0, 0) }, { 47.5, 47.5 }) == 0,
+	("touching: 4 neighbour pairs, 100 apart is clear (%d)"):format(#tpl.touching))
+SS.Build(nil, tbase, tws, { axles = 1 })
+ok(ncPairs() == 4, "tank build no-collides the 4 touching pairs")
+SS.Build(nil, tbase, tws, { axles = 1 })
+tick()
+ok(ncPairs() == 4, "a rebuild does not stack wheel no-collides")
+for _, w in ipairs(tws) do w.Constraints = {} end
+tbase.Constraints = {}
+SS.Build(nil, tbase, tws, { axles = 2 })
+ok(ncPairs() == 0, "linked: the links already no-collide every touching pair")
+local off = SS.Plan(tbase, tws, { nocollide = 0 })
+ok(hasWarn(off, "touch each other"), "no-collide off: touching wheels get a warning")
+
 print(("%d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

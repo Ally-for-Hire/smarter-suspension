@@ -191,6 +191,21 @@ local function axisError(wheel, axleW)
 	return ok and deg or nil
 end
 
+-- Wheel pairs whose bounding spheres touch, with 1 unit to spare for suspension travel, as index pairs { {i, j}, ... }.
+-- Touching wheels push each other apart. With vertical travel the arms take that push; with an angled travel axis a
+-- sin(angle) share of it lands on the springs, unloading the front wheels and loading the rear (measured natively, on
+-- 95-unit discs 80 apart at 20 degrees: 1.2 degrees tail-down, level once the wheels were no-collided; selftest
+-- ss_drifttest.lua). So the build no-collides them.
+function SS.Touching(centers, radii)
+	local out = {}
+	for i = 1, #centers do
+		for j = i + 1, #centers do
+			if (centers[i] - centers[j]):Length() < radii[i] + radii[j] + 1 then out[#out + 1] = { i, j } end
+		end
+	end
+	return out
+end
+
 -- Linked wheels: splits the wheels into left and right by their side offset ys and, per side, picks the hub wheel
 -- the others link to: the middle wheel when the side has an odd count, the rearmost (lowest xs) when even. Wheels
 -- within 5% of the track width of the centre line belong to neither side. Returns links { {wheel, hub}, ... } and
@@ -325,6 +340,19 @@ function SS.Plan(base, wheels, cfg)
 		if loose > 0 then
 			plan.warnings[#plan.warnings + 1] = ("%d wheel(s) sit on the centre line and are not linked to either side."):format(loose)
 		end
+	end
+	-- touching wheels (a linked pair with no-collide already has it on its link)
+	local linked = {}
+	if plan.nocollide then
+		for _, l in ipairs(plan.links or {}) do linked[math_min(l[1], l[2]) .. ":" .. math_max(l[1], l[2])] = true end
+	end
+	plan.touching = {}
+	for _, pr in ipairs(SS.Touching(centersL, radii)) do
+		if not linked[pr[1] .. ":" .. pr[2]] then plan.touching[#plan.touching + 1] = pr end
+	end
+	if #plan.touching > 0 and not plan.nocollide then
+		plan.warnings[#plan.warnings + 1] = ("%d pair(s) of wheels touch each other: they push apart, and with a travel angle "
+			.. "that tilts the hull. Turn on No-collide."):format(#plan.touching)
 	end
 	if result.unsupported then
 		plan.warnings[#plan.warnings + 1] = "Centre of mass is outside the wheels: some wheels would lift."
@@ -573,6 +601,12 @@ local function create(ply, plan)
 	end
 	for _, l in ipairs(plan.links or {}) do
 		keep(link(plan.stations[l[1]].wheel, plan.stations[l[2]].wheel, plan.nocollide))
+	end
+	if plan.nocollide then
+		for _, pr in ipairs(plan.touching or {}) do
+			local a, b = plan.stations[pr[1]].wheel, plan.stations[pr[2]].wheel
+			if not IsValid(constraint.Find(a, b, "NoCollide", 0, 0)) then keep(constraint.NoCollide(a, b, 0, 0)) end
+		end
 	end
 	if IsValid(ply) then
 		undo.Create("Smarter Suspension")

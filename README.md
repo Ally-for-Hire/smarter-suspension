@@ -152,6 +152,7 @@ their own axles, should pick **Car** under **Wheels** in the tool menu: then no 
 | Elastic along the travel axis | spring and damper, preloaded to your ride height |
 | Rope (optional) | bump stop |
 | Rope (optional) | droop limit |
+| NoCollide between wheels that touch (if No-collide is on) | wheels that overlap their neighbours would push each other apart; with a travel angle that push tilts the hull |
 
 **Wheels** (both menus) picks what holds each wheel's angle:
 
@@ -213,7 +214,7 @@ Under them, **Wheels** picks Tank (each wheel on its own), Tank with each side l
 | Arm length | 1000 | Length of the invisible locating ropes; longer gives straighter travel |
 | Spring length | 100 | Length of the spring constraint |
 | Flip front / Swap axes | off | Fix the direction if the tool reads the hull sideways or backwards |
-| No-collide wheels with baseplate | on | |
+| No-collide wheels with baseplate and each other | on | Also no-collides wheels that touch each other (overlapping road wheels) |
 | **Travel limits** | | |
 | Bump stop | 0 (off) | Maximum up travel, adds one rope per wheel |
 | Cap up travel at the mass centre | off | |
@@ -247,8 +248,10 @@ Under them, **Wheels** picks Tank (each wheel on its own), Tank with each side l
 - **"Damper limited" on the HUD:** your wheels are too light for the damping you asked for. VPhysics shakes a
   wheel once its damping passes roughly `0.8 x wheel mass x tickrate`, so the tool caps it at 0.62 of that. Use
   heavier wheels or a lower damping ratio. Manual damping overrides are not capped.
-- **Pitches nose-up or nose-down at rest with a travel angle:** a known limit, about 0.08 degrees of tilt per degree
-  of travel angle. Vertical travel (the default) is level.
+- **Pitches nose-up or nose-down at rest with a travel angle:** the wheels are rubbing on each other. Overlapping
+  neighbours push apart, and an angled travel axis turns part of that push into spring load (about 1.2 degrees at 20
+  degrees on 95-unit wheels 80 apart). The tool no-collides touching wheels while No-collide is on and warns when it is
+  off. Vertical travel is level either way.
 
 ## Limits
 
@@ -293,11 +296,12 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 - `luajit tests/test_stool_panel.lua` checks both menus (simple and advanced) and the switch between them.
 - `luajit tests/test_plan_simple.lua` runs the server plan in both modes on stand-in entities.
 - `selftest/zz_ss_selftest` holds physics self-tests for a dedicated server. They only run when the server's
-  `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt`, `run_pivot.txt`, `run_steer.txt` or
-  `run_wheels.txt`), so the folder is safe to leave installed. `run_steer.txt` (content `1`, `2` or `3`) measures how
+  `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt`, `run_pivot.txt`, `run_steer.txt`,
+  `run_wheels.txt` or `run_drift.txt`), so the folder is safe to leave installed. `run_steer.txt` (content `1`, `2` or `3`) measures how
   far a tracked rig keeps turning after the steering is released, across bias, firmness, weight position and the
   simple menu. `run_wheels.txt` checks the Wheels choices (linked sides spin together and drive from the hub, car
-  wheels keep the builder's own constraints) and live rebuilds.
+  wheels keep the builder's own constraints) and live rebuilds. `run_drift.txt` measures the hull's pitch at rest with
+  a travel angle, with and without touching wheels.
 - `python tools/make_art.py` redraws every image and animation in `docs/images` (needs Pillow, Trebuchet MS and
   LuaJIT; the animations run the tool's own `motion.lua`).
 - [`DESIGN.md`](DESIGN.md) lists the visual rules.

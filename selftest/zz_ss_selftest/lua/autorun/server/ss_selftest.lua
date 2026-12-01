@@ -4,6 +4,9 @@
 --   A: yaw 0, symmetric, vertical travel.
 --   B: yaw 37, welded front ballast (sprung), 1000 kg parented prop (must be ignored),
 --      20 deg travel angle, front bias, cap-at-COM bump stop and droop limit.
+--      Its wheels (95 across, 80 apart) overlap their neighbours; before 1.4.0 they rubbed and tilted every angled lane
+--      about 1.2-1.7 degrees tail-down (ss_drifttest.lua). The build no-collides them now. pitch_still and
+--      pitch_coasting are read with the +600 kg still on the base, which tilts a front-ballasted B on its own.
 --   C: AdvDupe2 copy of B, pasted 120 deg further round (checks preload and axles survive).
 --   B_angle_only / B_bias_only: B's two tuning changes isolated.
 -- Each: settle 8 s (ride height, level), +600 kg on the base (travel direction), push (rolling).

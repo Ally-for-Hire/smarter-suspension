@@ -2,6 +2,11 @@
 
 ## 1.4.0
 
+- **Fixed: a travel angle tilted the hull tail-down at rest** (nose-down with a negative angle), recorded since 1.0 as a
+  "known limit" of about 0.08 degrees per degree. The cause was wheels touching their neighbours: they push each other
+  apart, and an angled travel axis turns part of that push into spring load, unloading the front springs and loading
+  the rear. Measured natively on 95-unit wheels 80 apart at 20 degrees: 1.2 degrees, 0.01 once the wheels no longer
+  collide. With No-collide on (the default) the build now no-collides wheels that touch each other; with it off it warns.
 - **Fixed: building again over an existing suspension left it partly seized.** The new constraints were made while
   the old ones were still being deleted (GMod deletes them only at the end of the tick), and came out stuck: wheels
   that would not spin or travel on their springs, and a tank that drove noticeably slower (216 u/s instead of 298 in
