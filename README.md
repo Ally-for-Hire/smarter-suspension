@@ -73,6 +73,8 @@ The HUD warns as well. Springs barely change this: wider-set wheels or lower wei
 
 ## Features
 
+- **Two sliders.** Firmness and Ride height; the tool solves the springs, damping and front/rear balance for your
+  build. Tick **Show every setting** for full control.
 - **Reads real masses.** Everything physically constrained to the baseplate counts; parented props are ignored
   (they carry no physical weight). Each wheel's load is split around the true centre of mass.
 - **Holds your ride height.** Springs are preloaded so the hull settles where you built it, level.
@@ -118,6 +120,8 @@ materials or sounds to download (everything used is stock Half-Life 2).
 2. **Right click** the baseplate (the hull).
 3. **Left click** every wheel, two or more. Click a wheel again to deselect it.
 4. **E + right click** to deploy (or press **Build suspension** in the tool menu).
+
+Too much lean or too bumpy? Move **Firmness** in the tool menu and deploy again; the preview shows the change first.
 
 | Input | Action |
 | --- | --- |
