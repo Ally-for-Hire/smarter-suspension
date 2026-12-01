@@ -262,5 +262,53 @@ ok(ncPairs() == 0, "linked: the links already no-collide every touching pair")
 local off = SS.Plan(tbase, tws, { nocollide = 0 })
 ok(hasWarn(off, "touch each other"), "no-collide off: touching wheels get a warning")
 
+-- wheel mass ratio: 0 keeps the wheels' masses; 2 gives every wheel half the hull's weight per wheel, and undo restores
+local mbase = ent(1060, Vector(0, 0, 0), 20)
+local mws, setTo, stored = {}, {}, {}
+for i, p in ipairs({ { -71, -53 }, { 4, -53 }, { 79, -53 }, { -71, 53 }, { 4, 53 }, { 79, 53 } }) do
+	local w = ent(100 + i, Vector(p[1], p[2], -11), 21)
+	local po = w:GetPhysicsObject()
+	local m = 100 + i
+	po.GetMass = function() return m end
+	po.SetMass = function(_, v) m = v setTo[w] = v end
+	po.Wake = function() end
+	w.GetAngles = function() return {} end
+	w.SetPos, w.SetAngles = function() end, function() end
+	mws[i] = w
+end
+mbase.GetAngles = function() return {} end
+mbase.SetPos, mbase.SetAngles = function() end, function() end
+mbase:GetPhysicsObject().Wake = function() end
+duplicator = { StoreEntityModifier = function(e, name, data) stored[e] = name == "mass" and data.Mass end }
+local undoFns = {}
+undo = { Create = function() end, AddEntity = function() end, SetPlayer = function() end, Finish = function() end,
+	AddFunction = function(fn) undoFns[#undoFns + 1] = fn end }
+local ply = { AddCleanup = function() end }
+
+local keepPlan = SS.Plan(mbase, mws, {})
+ok(keepPlan.wheelRatio == 0 and keepPlan.stations[1].wheelMass == 101 and keepPlan.stations[6].wheelMass == 106,
+	"ratio 0: the plan uses each wheel's own mass")
+SS.Build(nil, mbase, mws, {})
+ok(next(setTo) == nil, "ratio 0: the build leaves wheel masses alone")
+local share = 1060 / 6 / 2
+local rp = SS.Plan(mbase, mws, { wheel_ratio = 2 })
+local same = true
+for _, st in ipairs(rp.stations) do same = same and math.abs(st.wheelMass - share) < 1e-6 end
+ok(same and math.abs(rp.ratio - 2) < 1e-6, ("ratio 2: every wheel planned at %.1f kg, plan ratio %.2f"):format(share, rp.ratio))
+ok(SS.Plan(mbase, mws, { advanced = 0, wheel_ratio = 2 }).wheelRatio == 2, "the ratio works in the simple menu too")
+for _, w in ipairs(mws) do w.Constraints = {} end
+mbase.Constraints = {}
+SS.Build(ply, mbase, mws, { wheel_ratio = 2 })
+local allSet = true
+for _, w in ipairs(mws) do allSet = allSet and math.abs((setTo[w] or 0) - share) < 1e-6 and math.abs((stored[w] or 0) - share) < 1e-6 end
+ok(allSet, "ratio 2: the build sets every wheel's mass and stores it for dupes")
+ok(#undoFns == 1, "the build's undo carries a mass restore")
+if undoFns[1] then undoFns[1]() end
+local restored = true
+for i, w in ipairs(mws) do restored = restored and setTo[w] == 100 + i and stored[w] == 100 + i end
+ok(restored, "undo puts every wheel's old mass back")
+ok(SS.Plan(mbase, mws, { wheel_ratio = 1e-9 }).stations[1].wheelMass == 50000, "a tiny ratio is clamped to 50000 kg")
+duplicator, undo = nil, nil
+
 print(("%d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

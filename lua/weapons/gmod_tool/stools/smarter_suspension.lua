@@ -6,7 +6,7 @@ TOOL.Command = nil
 TOOL.ConfigName = ""
 
 TOOL.ClientConVar = {
-	advanced = "0", firmness = "50", axles = "1",
+	advanced = "0", firmness = "50", axles = "1", wheel_ratio = "0",
 	frequency = "3", damping_ratio = "0.45", equal_stiffness = "0", bias = "0", rdamping = "1",
 	travel_angle = "0", auto_angle = "0", bump_height = "12", ride_offset = "0",
 	arm_length = "1000", spring_length = "100", radius = "0", flip_front = "0", swap_axes = "0", nocollide = "1",
@@ -17,7 +17,7 @@ TOOL.ClientConVar = {
 
 local MODE = "smarter_suspension"
 local SETTINGS = {
-	"advanced", "firmness", "axles", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
+	"advanced", "firmness", "axles", "wheel_ratio", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
 	"ride_offset", "arm_length", "spring_length", "radius", "flip_front", "swap_axes", "nocollide", "up_limit",
 	"cap_com", "droop_limit", "override_constant", "override_damping", "override_preload",
 }
@@ -84,6 +84,10 @@ if SERVER then
 			if p.links then
 				notify(ply, "Wheels linked: each side spins with its hub wheel (the middle one, or the rearmost when the side "
 					.. "has an even count). Drive the hub wheels.", N_HINT)
+			end
+			if p.wheelRatio > 0 and p.stations[1] then
+				notify(ply, ("Wheel masses set to %.0f kg each (hull to wheel %g:1). Undo puts the old masses back.")
+					:format(p.stations[1].wheelMass, p.wheelRatio), N_HINT)
 			end
 			for _, w in ipairs(p.warnings) do notify(ply, w, N_HINT) end
 			self.SSForce = true
@@ -311,6 +315,14 @@ if CLIENT then
 			return on("auto_angle") and "Used for the travel angle" or "Used by the preview's bump only"
 		end,
 		radius = function(v) return v <= 0 and "Auto: measured from each wheel" or "Same radius for every wheel" end,
+		wheel_ratio = function(v)
+			if v <= 0 then return "Off: keeps your wheel masses" end
+			local view = fx() and fx().view or {}
+			if view.mass and view.wheels and #view.wheels > 0 then
+				return ("Sets each wheel to %.0f kg"):format(math.max(1, view.mass / #view.wheels / v))
+			end
+			return ("Each wheel: 1/%g of its hull share"):format(v)
+		end,
 		ride_offset = function(v)
 			if v == 0 then return "Hull sits where you built it" end
 			return ("Hull sits %g units %s"):format(math.abs(v), v > 0 and "higher" or "lower")
@@ -366,6 +378,11 @@ if CLIENT then
 			.. "rearmost when the side has an even count), so the side turns as one: drive the hub. Going back from "
 			.. "linked to separate: press Remove first (links you made yourself are never touched by a Tank build). "
 			.. "Car skips the bearing, so your own steering or axle constraints must hold the wheel upright.")
+		rideSlider(cp, "Wheel mass: hull to wheel ratio (0 = keep)", "wheel_ratio", 0, 10, 1)
+		note(cp, "0 keeps the masses your wheels have. Above 0 the build sets every wheel to the hull's weight per wheel "
+			.. "divided by this. About 2 to 2.5 is the sweet spot: lighter wheels (higher numbers) have their damping cut "
+			.. "so they do not shake, and chatter above 5; heavier ones (below 1) let bumps shove the hull. Undo puts "
+			.. "the old masses back.")
 	end
 
 	-- Two menus. Simple (the default): Firmness and Ride height; the tool works out everything else from the vehicle.

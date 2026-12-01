@@ -40,12 +40,14 @@ end
 for _, k in ipairs({ "advanced", "firmness", "frequency", "ride_offset" }) do ok(TOOL.ClientConVar[k] ~= nil, "convar " .. k) end
 ok(TOOL.ClientConVar.advanced == "0" and TOOL.ClientConVar.firmness == "50", "menu starts simple, balanced")
 
--- simple: two ride sliders (plus the HUD size display slider), the advanced checkbox, no Hz anywhere
+-- simple: two ride sliders, the optional wheel-mass ratio (Wheels), the HUD size display slider, no Hz anywhere
 log = {}
 TOOL.BuildCPanel(panel)
 local simple = sliders()
-ok(#simple == 3 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
-	and simple[3][3] == "smarter_suspension_ui_scale", "simple menu: Firmness, Ride height, HUD size")
+ok(#simple == 4 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
+	and simple[3][3] == "smarter_suspension_wheel_ratio" and simple[4][3] == "smarter_suspension_ui_scale",
+	"simple menu: Firmness, Ride height, wheel mass ratio, HUD size")
+ok(TOOL.ClientConVar.wheel_ratio == "0", "wheel mass ratio starts off (keeps the wheels' own masses)")
 local hasBox = false
 for _, e in ipairs(log) do
 	if e[1] == "check" and e[3] == "smarter_suspension_advanced" then hasBox = true end
@@ -79,7 +81,7 @@ callbacks.smarter_suspension_advanced()
 local adv = sliders()
 local names = {}
 for _, e in ipairs(adv) do names[e[3]:gsub("smarter_suspension_", "")] = true end
-for _, k in ipairs({ "frequency", "damping_ratio", "rdamping", "bias", "travel_angle", "ride_offset", "arm_length",
+for _, k in ipairs({ "frequency", "damping_ratio", "rdamping", "bias", "travel_angle", "ride_offset", "arm_length", "wheel_ratio",
 	"spring_length", "up_limit", "droop_limit", "override_constant", "override_damping", "override_preload" }) do
 	ok(names[k], "advanced menu has " .. k)
 end

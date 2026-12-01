@@ -2,6 +2,11 @@
 
 ## 1.4.0
 
+- **Wheel mass slider, in both menus (optional).** A hull to wheel ratio r: 0 (the default) keeps the wheels' own
+  masses; above 0 the build sets every wheel to (hull mass / number of wheels) / r, and the slider shows the kg. The
+  plan, damping cap, HUD and preview use the new masses before you build. Undo restores the old masses, and dupes
+  keep the new ones (the shared `mass` modifier, registered when no weight tool has). About 2 to 2.5 lets full
+  damping work at about 3 Hz.
 - **Fixed: a travel angle tilted the hull tail-down at rest** (nose-down with a negative angle), recorded since 1.0 as a
   "known limit" of about 0.08 degrees per degree. The cause was wheels touching their neighbours: they push each other
   apart, and an angled travel axis turns part of that push into spring load, unloading the front springs and loading

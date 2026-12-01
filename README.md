@@ -83,6 +83,8 @@ The HUD warns as well. Springs barely change this: wider-set wheels or lower wei
   baseplate.
 - **Tanks or cars.** Link each side's wheels so they spin together like a track (drive the hub wheel), or skip the
   bearings for car wheels that steer or have their own axles.
+- **Can set the wheel masses for you.** An optional ratio gives every wheel the same mass, a set fraction of the hull's
+  weight per wheel; 0 leaves your masses alone. Undo puts the old ones back.
 - **Stable by design.** Automatic damping is capped below the point where VPhysics starts to shake light wheels,
   and the HUD tells you when that happens.
 - **See it before you build.** A live animation of your vehicle on your settings, with the result in plain words.
@@ -193,7 +195,19 @@ The front/rear balance is automatic too: the rear is made as firm as it can be w
 more dive), because a firmer rear stops a tracked vehicle turning sooner when you let go of the steering.
 
 Under them, **Wheels** picks Tank (each wheel on its own), Tank with each side linked, or Car (no axle bearings); see
-[What it builds](#what-it-builds).
+[What it builds](#what-it-builds). It also holds the optional **Wheel mass** slider (both menus), a hull to wheel
+ratio r:
+
+| Wheel mass (hull to wheel ratio) | What happens on build |
+| --- | --- |
+| 0 (default) | Wheels keep the masses you gave them |
+| above 0 | Every wheel is set to (hull mass / number of wheels) / r. The slider shows the kg as you drag it, and the HUD and preview already use it |
+
+About 2 to 2.5 is the sweet spot: the full damping still fits under the anti-shake cap at about 3 Hz (see
+[Limits](#limits)). Higher numbers mean lighter wheels, whose damping gets capped; they chatter above 5. Below 1
+the wheels outweigh their share of hull and bumps shove it around. Undoing the build restores the old masses;
+**Remove** leaves the masses as they are. Dupes keep the new masses through the shared `mass` modifier, which the
+tool registers when no weight tool has.
 
 **Show every setting (advanced)** opens the full menu below. Its values are used only while it is ticked.
 
@@ -285,7 +299,7 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 | "Firmness is at its limit for this build" | The weight is high for how far apart the wheels are. Set the wheels wider or carry weight lower |
 | "Can flip sideways (or end over end) at ... g" | The weight sits high for how far out the wheels reach. Set the wheels wider or carry weight lower; stiffer springs barely help |
 | Hull sits lower than built | Something heavy was added after building. Rebuild (E + right click again) |
-| Wheels shake | Lower the damping ratio, or make the wheels heavier |
+| Wheels shake | Lower the damping ratio, or make the wheels heavier (Wheel mass ratio about 2) |
 | Hull is light but sags anyway | Parented props weigh nothing physically; welded ones do. The HUD shows the mass it read |
 
 ## Development

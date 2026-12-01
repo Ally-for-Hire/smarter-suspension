@@ -26,6 +26,7 @@ local math_cos, math_sin, math_rad, math_max, math_min, math_abs =
 SS.Defaults = {
 	advanced = 1, firmness = 50, -- callers that pass no mode keep full control; the tool menu starts simple
 	axles = 1, -- 0 car (no bearings), 1 tank (bearings), 2 linked (bearings + each side spins together)
+	wheel_ratio = 0, -- 0 keeps the wheel masses; > 0 gives every wheel (hull mass / wheel count) / wheel_ratio on build
 	frequency = 3, damping_ratio = 0.45, mode = 1, bias = 0, rdamping = 1,
 	travel_angle = 0, auto_angle = 0, bump_height = 12, ride_offset = 0,
 	arm_length = 1000, spring_length = 100, radius = 0, flip_front = 0, swap_axes = 0, nocollide = 1,
@@ -255,6 +256,14 @@ function SS.Plan(base, wheels, cfg)
 	local mass, comW, parts, parented = SS.CollectSprung(base, wheelSet)
 	local comL = base:WorldToLocal(comW)
 	local gravity = math_max(1, -physenv.GetGravity().z)
+	-- Wheel masses the build will use: as they are, or (wheel_ratio > 0) the same on every wheel, the hull's weight per
+	-- wheel divided by the ratio. The plan, damping cap and HUD all use these, so the preview matches what is built.
+	local wheelRatio = math_max(0, num(cfg, "wheel_ratio"))
+	local wheelMasses = {}
+	for i, w in ipairs(list) do
+		wheelMasses[i] = wheelRatio > 0 and math_max(1, math_min(50000, mass / #list / wheelRatio))
+			or w:GetPhysicsObject():GetMass()
+	end
 
 	local radiusSetting = num(cfg, "radius")
 	local radii, radiusSum = {}, 0
@@ -278,7 +287,7 @@ function SS.Plan(base, wheels, cfg)
 		local tick = (engine and engine.TickInterval and engine.TickInterval()) or (1 / 66)
 		local zs, wms, key = {}, {}, { ("%.0f|%g|%.3f"):format(mass, num(cfg, "firmness"), tick) }
 		for i, w in ipairs(list) do
-			zs[i], wms[i] = (centersL[i] - comL):Dot(up), w:GetPhysicsObject():GetMass()
+			zs[i], wms[i] = (centersL[i] - comL):Dot(up), wheelMasses[i]
 			key[#key + 1] = ("%.0f,%.0f,%.0f,%.0f,%.0f"):format(xs[i], ys[i], zs[i], radii[i], wms[i])
 		end
 		key = table.concat(key, ";")
@@ -325,7 +334,7 @@ function SS.Plan(base, wheels, cfg)
 		comL = comL, baseComL = baseComL, mass = mass, parts = parts, parented = parented,
 		gravity = gravity, unsupported = result.unsupported, warnings = {}, stations = {}, simple = simple,
 		frequency = frequency, bias = num(cfg, "bias"),
-		travelL = travelL, armL = armL,
+		travelL = travelL, armL = armL, wheelRatio = wheelRatio,
 		armLength = math_max(50, num(cfg, "arm_length")),
 		springLength = math_max(10, num(cfg, "spring_length")),
 		rdamping = math_max(0, num(cfg, "rdamping")),
@@ -369,7 +378,7 @@ function SS.Plan(base, wheels, cfg)
 			offAxis = offAxis + 1
 			worstAxis = math_max(worstAxis, axisErr)
 		end
-		local wm = w:GetPhysicsObject():GetMass()
+		local wm = wheelMasses[i]
 		wheelMassSum = wheelMassSum + wm
 		-- Stability cap: a damper pushes the wheel by c * velocity every physics tick. Measured natively, an 88 kg
 		-- wheel shakes violently once c * tick / wheel mass passes about 0.8 (0.54 and 0.69 were fine), so keep 0.62.
@@ -577,6 +586,16 @@ local function create(ply, plan)
 	local armW = worldDir(base, plan.armL):GetNormalized()
 	local rightW = worldDir(base, plan.right):GetNormalized()
 	local function keep(c) if IsValid(c) then created[#created + 1] = c end return c end
+	local oldMasses = {}
+	if plan.wheelRatio > 0 then
+		for _, st in ipairs(plan.stations) do
+			local po = st.wheel:GetPhysicsObject()
+			oldMasses[#oldMasses + 1] = { st.wheel, po:GetMass() }
+			po:SetMass(st.wheelMass)
+			-- AdvDupe2 and the duplicator re-apply this on paste (see the "mass" modifier at the end of this file)
+			if duplicator then duplicator.StoreEntityModifier(st.wheel, "mass", { Mass = st.wheelMass }) end
+		end
+	end
 	for _, st in ipairs(plan.stations) do
 		local wheel = st.wheel
 		local centerLocal = wheelCenterLocal(wheel)
@@ -613,6 +632,16 @@ local function create(ply, plan)
 		for _, c in ipairs(created) do
 			undo.AddEntity(c)
 			ply:AddCleanup("constraints", c)
+		end
+		if #oldMasses > 0 then
+			undo.AddFunction(function()
+				for _, om in ipairs(oldMasses) do
+					if IsValid(om[1]) then
+						om[1]:GetPhysicsObject():SetMass(om[2])
+						duplicator.StoreEntityModifier(om[1], "mass", { Mass = om[2] })
+					end
+				end
+			end)
 		end
 		undo.SetPlayer(ply)
 		undo.Finish()
@@ -665,4 +694,14 @@ function SS.Remove(base, wheels)
 		if IsValid(w) then removed = removed + SS.RemoveLinks(w, base, true) end
 	end
 	return removed + SS.RemoveWheelLinks(wheels)
+end
+
+-- Wheel masses set by the build ride along in dupes as the common "mass" modifier (the weight tools use the same name).
+-- Register it only when nothing else has, so a weight addon loaded later still wins with the same behaviour.
+if duplicator and duplicator.RegisterEntityModifier and not (duplicator.EntityModifiers or {}).mass then
+	duplicator.RegisterEntityModifier("mass", function(_, ent, data)
+		local po = IsValid(ent) and ent:GetPhysicsObject()
+		if data and tonumber(data.Mass) and IsValid(po) then po:SetMass(math_max(0.001, math_min(50000, tonumber(data.Mass)))) end
+		duplicator.StoreEntityModifier(ent, "mass", data)
+	end)
 end
