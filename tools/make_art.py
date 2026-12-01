@@ -310,6 +310,25 @@ def motion_cases(*cases):
     return data
 
 
+def set_loop(frames, idx):
+    """Marks one pass through frames[idx] as a loop: fr["loop"] is the share of that pass's distance covered (0 at the
+    first frame, 1 one step past the last), fr["loopD"] that distance. Rolling details (spokes, ground hatching, tread)
+    turn a whole number of times per pass, so the GIF restarts without a jump."""
+    d0 = frames[idx[0]]["dist"]
+    D = frames[idx[-1]]["dist"] - d0 + (frames[idx[-1]]["dist"] - frames[idx[-2]]["dist"])
+    for fr in frames:
+        fr["loop"], fr["loopD"] = (fr["dist"] - d0) / D, D
+    return idx
+
+
+def cycles(fr, period):
+    """Offset of a detail that repeats every period (world units), whole cycles per loop: 0..period."""
+    if "loop" not in fr:
+        return fr["dist"] % period
+    n = max(1, round(fr["loopD"] / period))
+    return (fr["loop"] * n % 1) * period
+
+
 def bump_at(s, height, length):
     if s <= 0 or s >= length:
         return 0.0
@@ -393,7 +412,7 @@ def draw_side(c, case, kind, fr, E, X, Y, W, H, lw=2.0):
         u = bump_at((sx - v.cx) / v.s - fr["bx"], sc["bump"], sc["bumpLen"]) if "bx" in fr else 0.0
         road.append((sx, gy - u * k))
     c.line(road, AMBER, lw, glow=True)
-    hx = X + 12 - (fr["dist"] * v.s) % 16
+    hx = X + 12 - cycles(fr, 16 / v.s) * v.s
     while hx < X + W - 6:
         if hx > X + 8:
             c.line([(hx, gy + 5), (hx - 5, gy + 11)], AMBER_DARK, lw * 0.6)
@@ -411,7 +430,7 @@ def draw_side(c, case, kind, fr, E, X, Y, W, H, lw=2.0):
         x, y = v.T(sx, wy)
         c.circle(x, y, R, AMBER, lw * 1.4, fill=BOX, glow=True)
         c.circle(x, y, R * 0.74, AMBER_DIM, lw * 0.6)
-        spin = fr["dist"] / p["r"]
+        spin = cycles(fr, p["r"] * 2.094) / p["r"]  # 3 spokes: the picture repeats every third of a turn
         for q in range(3):
             a = -spin + q * 2.094
             c.line([(x, y), (x + math.cos(a) * R * 0.7, y + math.sin(a) * R * 0.7)], AMBER, lw)
@@ -435,7 +454,7 @@ def draw_rear(c, case, fr, E, X, Y, W, H, lw=2.0):
         corners = [v.T(sx - tw / 2, sy - R), v.T(sx + tw / 2, sy - R), v.T(sx + tw / 2, sy + R), v.T(sx - tw / 2, sy + R)]
         c.poly(corners, AMBER, lw * 1.2, fill=BOX)
         step = max(4, R * 0.4)
-        ty = sy - R + (fr["dist"] * v.s) % step
+        ty = sy - R + cycles(fr, step / v.s) * v.s
         while ty < sy + R - 3:
             if ty > sy - R + 3:
                 c.line([v.T(sx - tw / 2 + 4, ty), v.T(sx + tw / 2 - 4, ty)], AMBER_DIM, lw * 0.5)
@@ -483,14 +502,16 @@ def draw_rows(c, case, si, X, Y, W, row=28, size=18):
         Y += row
 
 
-def timeline(case, step, hold=0.6):
-    """(scene index, frame index, duration ms) for one pass through every scene."""
+def timeline(case, step):
+    """(scene index, frame index, duration ms) for one pass through every scene, each scene a seamless loop. A scene
+    that ends rolled over rewinds to its start at triple speed, so it never jumps back upright."""
     out = []
     for si, scene in enumerate(SCENES):
         frames = case["scenes"][scene[0]]["frames"]
-        idx = list(range(0, len(frames), step))
-        for j, fi in enumerate(idx):
-            out.append((si, fi, int(1000 * step / 60) + (int(hold * 1000) if j == len(idx) - 1 else 0)))
+        idx = set_loop(frames, list(range(0, len(frames), step)))
+        if frames[idx[-1]]["tip"] > 0.03:
+            idx = idx + idx[-2:0:-3]
+        out += [(si, fi, int(1000 * step / 60)) for fi in idx]
     return out
 
 
@@ -507,12 +528,12 @@ def save_gif(frames, durations, path, colors=128):
     print("wrote", os.path.relpath(path, ROOT), frames[0].size, len(frames), "frames,", os.path.getsize(path) // 1024, "KB")
 
 
-def preview_gif(fonts, path, case, only=None, foot="EXAMPLE TANK. SELECT WHEELS TO SEE YOURS", hold=0.6):
-    """The tool menu's motion preview, as players see it while tuning (only = one scene index, held)."""
+def preview_gif(fonts, path, case, only=None, foot="EXAMPLE TANK. SELECT WHEELS TO SEE YOURS"):
+    """The tool menu's motion preview, as players see it while tuning (only = one scene index)."""
     W, TAB, ANIM, ROW, FOOT = 440, 36, 200, 30, 34
     H = TAB + 8 + ANIM + 10 + 5 * ROW + FOOT
     frames, durs = [], []
-    for si, fi, ms in timeline(case, 2, hold):
+    for si, fi, ms in timeline(case, 2):
         if only is not None and si != only:
             continue
         c = Canvas(W, H, fonts, ss=2)
@@ -537,7 +558,9 @@ def compare_gif(fonts, path, cases, names):
     W, H, colw, gap = 1280, 530, 400, 20
     x0 = (W - 3 * colw - 2 * gap) / 2
     frames, durs = [], []
-    for si, fi, ms in timeline(cases[0], 3, hold=0.8):
+    for case in cases[1:]:  # each tank's own wheels loop over the same frames
+        timeline(case, 3)
+    for si, fi, ms in timeline(cases[0], 3):
         c = Canvas(W, H, fonts, ss=2)
         c.text((W / 2, 22), "SAME TANK, THREE SETTINGS", 24, AMBER, anchor="ma", glow=True)
         for j, case in enumerate(cases):
@@ -556,7 +579,7 @@ def banner_gif(fonts, path, case):
     """The README hero: the banner with a tank rolling over a bump on the default settings."""
     sc = case["scenes"]["bump"]["frames"]
     frames, durs = [], []
-    for fi in range(0, len(sc), 2):
+    for fi in set_loop(sc, list(range(0, len(sc), 2))):
         c = Canvas(1280, 420, fonts, ss=2)
         c.text((80, 92), "SMARTER", 34, glow=True)
         c.text((76, 128), "SUSPENSION", 92, glow=True)
@@ -572,7 +595,7 @@ def banner_gif(fonts, path, case):
         draw_scene(c, case, 0, sc[fi], 806, 66, 430, 290, lw=2.2, caption=16)
         c.brackets(798, 58, 1244, 364, L=22, col=WHITE, width=3)
         frames.append(c.render(bloom=0.2))
-        durs.append(33 + (500 if fi + 2 >= len(sc) else 0))
+        durs.append(33)
     save_gif(frames, durs, path)
 
 
@@ -581,7 +604,7 @@ def icon_gif(fonts, path, case):
     Steam rejects preview files over about 1 MB, so it keeps every third frame and a small palette."""
     sc = case["scenes"]["bump"]["frames"]
     frames, durs = [], []
-    for fi in range(0, len(sc), 3):
+    for fi in set_loop(sc, list(range(0, len(sc), 3))):
         c = Canvas(512, 512, fonts, ss=2)
         c.text((256, 26), "SMARTER", 40, glow=True, anchor="ma")
         c.text((256, 66), "SUSPENSION", 76, glow=True, anchor="ma")
@@ -589,7 +612,7 @@ def icon_gif(fonts, path, case):
         c.brackets(14, 168, 498, 440, L=24, col=WHITE, width=3)
         c.text((256, 462), "TANKS  ·  CARS  ·  ANY WHEELS", 24, WHITE, anchor="ma")
         frames.append(c.render(bloom=0.2))
-        durs.append(50 + (700 if fi + 3 >= len(sc) else 0))
+        durs.append(50)
     save_gif(frames, durs, path, colors=48)
 
 
@@ -609,7 +632,7 @@ def main():
     preview_gif(a.fonts, os.path.join(img, "motion-preview.gif"), medium)
     compare_gif(a.fonts, os.path.join(img, "compare.gif"), [soft, medium, firm], ["SOFT", "DEFAULT", "FIRM"])
     preview_gif(a.fonts, os.path.join(img, "weird-wheels.gif"), weird, only=1,
-                foot="BIG WHEELS, CLOSE TOGETHER, WEIGHT UP HIGH", hold=1.2)
+                foot="BIG WHEELS, CLOSE TOGETHER, WEIGHT UP HIGH")
 
 
 if __name__ == "__main__":
