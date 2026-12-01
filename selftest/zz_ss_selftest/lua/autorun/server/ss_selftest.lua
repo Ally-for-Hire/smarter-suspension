@@ -16,8 +16,9 @@ local BALLAST = "models/hunter/blocks/cube1x1x1.mdl"
 local result = { vehicles = {}, notes = {} }
 local runIndex = 0
 
--- Mirror the improved-weight addon so pasted masses survive (it is not on test servers).
-if not duplicator.EntityModifiers.mass then
+-- Mirror the improved-weight addon so pasted masses survive (it is not on test servers). Only while this test runs:
+-- the tool registers its own when none exists, and ss_masstest.lua checks that one.
+if file.Exists("ss_selftest/run.txt", "DATA") and not duplicator.EntityModifiers.mass then
 	duplicator.RegisterEntityModifier("mass", function(_, ent, data)
 		local phys = ent:GetPhysicsObject()
 		if data and data.Mass and IsValid(phys) then phys:SetMass(data.Mass) end
