@@ -4,6 +4,10 @@ TOOL.Category = "Constraints"
 TOOL.Name = "#tool.smarter_suspension.name"
 TOOL.Command = nil
 TOOL.ConfigName = ""
+-- the tool gun's top-left help box: one line per control (without this list it prints "#tool.<mode>.0")
+TOOL.Information = {
+	{ name = "right" }, { name = "left" }, { name = "right_use" }, { name = "reload" }, { name = "reload_use" },
+}
 
 TOOL.ClientConVar = {
 	advanced = "0", firmness = "50", axles = "1", wheel_ratio = "0",
@@ -236,6 +240,11 @@ end
 if CLIENT then
 	language.Add("tool.smarter_suspension.name", "Smarter Suspension")
 	language.Add("tool.smarter_suspension.desc", "Builds a level, damped elastic suspension from your contraption's real masses")
+	language.Add("tool.smarter_suspension.right", "Pick the baseplate (a physical prop, not parented)")
+	language.Add("tool.smarter_suspension.left", "Add or remove a wheel")
+	language.Add("tool.smarter_suspension.right_use", "Build the suspension")
+	language.Add("tool.smarter_suspension.reload", "Clear the selection")
+	language.Add("tool.smarter_suspension.reload_use", "Remove the suspension from the selected wheels")
 
 	-- All drawing lives in lua/smarter_suspension/cl_fx.lua (global SmarterSuspensionFX).
 	local function fx() return SmarterSuspensionFX end

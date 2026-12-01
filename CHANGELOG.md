@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: the tool gun's top-left help box showed `#tool.smarter_suspension.0`. It now lists the controls with the
+  usual mouse and E icons: right click baseplate, left click wheels, E + right click build, reload clear,
+  E + reload remove.
+
 ## 1.5.0
 
 - **Server setting `smarter_suspension_max_wheels`** (default 24, 0 = no limit): the most wheels one build may take,
