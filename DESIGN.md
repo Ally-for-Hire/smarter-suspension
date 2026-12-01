@@ -23,10 +23,19 @@ every part of the tool.
 - **Readable.** One `HUD size` setting (`smarter_suspension_ui_scale`) scales all HUD elements and fonts together. Menu
   boxes are solid, because the spawn menu itself can be translucent.
 
+- **Show the result, not the inputs.** Settings are explained by what they do: the menu animates the vehicle over a
+  bump, through a hard turn and into a hard stop (from `motion.lua`), and every slider prints a short live consequence
+  ("Settled: about one bounce"). Enlarged motion is always labelled (`MOTION x5`) and the factor is fixed per scene, so
+  two settings can be compared by eye.
+- **Accessible.** Menu text is at least 16 px and HUD text at least 13 px at 1080p; every text colour pair meets WCAG
+  AA (4.5:1, checked in the smoke test); colour never carries meaning alone (squashed springs also bunch up, warnings
+  also say so in words); `Still pictures` (`smarter_suspension_reduce_motion`) freezes the preview.
+
 ## Never (the GMod tells)
 - Stock tool-gun hint panel, stock crosshair, stock halo glow, stock Derma sliders/checkboxes/buttons, rope-material
   markers, or the generic laser material on everything.
 
 ## Where it lives
 `lua/smarter_suspension/cl_fx.lua` (HUD, world, menu controls), `tests/test_fx_smoke.lua` (headless checks),
-`tools/make_art.py` (README and Workshop art, drawn with the same palette and shapes).
+`lua/smarter_suspension/motion.lua` (the preview's motion model), `tools/make_art.py` (README and Workshop art and
+animations, drawn with the same palette and shapes from the same model).

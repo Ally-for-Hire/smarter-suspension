@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0
+
+- Motion preview in the tool menu: your selected vehicle (or an example tank) drives over a bump, through a hard turn
+  and into a hard stop on the current settings, with SPRINGS, SETTLES, LEAN and DIVE written underneath in plain words.
+  Click a tab to hold a scene.
+- Every slider now says what its value will do as you drag it; every setting has a short explanation.
+- Accessibility: larger HUD label text, all menu text meets WCAG AA contrast, and a "still pictures" option replaces
+  the animation with fixed frames.
+- README: animated banner, a soft / default / firm comparison and the menu preview, drawn from the tool's own model.
+
 ## 1.0.0
 
 First public release.

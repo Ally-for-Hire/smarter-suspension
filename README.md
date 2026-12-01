@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="Smarter Suspension" width="100%">
+  <img src="docs/images/banner.gif" alt="Smarter Suspension: a tank rolling over a bump on the default settings" width="100%">
 </p>
 
 <p align="center">
@@ -15,10 +15,36 @@
 baseplate, click the wheels, and deploy. The tool reads the real masses of your contraption and builds a level,
 damped suspension that holds that exact ride height, with the minimum number of constraints.
 
+## See it move
+
+You should not have to build, drive and guess. The tool menu shows how your suspension will move **before** you
+build it: your selected vehicle (or an example tank) rolls over a bump, takes a hard turn and brakes hard, on the
+settings you are dragging, with what you will feel written underneath.
+
 <p align="center">
-  <img src="docs/images/ingame-brackets.png" alt="In game: HEV corner brackets on a tank's wheels and baseplate" width="70%"><br>
-  <sub>In game: the selected baseplate (BASE) and numbered wheels, framed by their real shape.</sub>
+  <img src="docs/images/compare.gif" alt="The same tank on soft, default and firm settings, over a bump, in a hard turn and in a hard stop" width="100%"><br>
+  <sub>Soft, default and firm on the same tank. Every frame comes from the tool's motion model; vertical motion is
+  enlarged by the labelled factor so small differences are visible.</sub>
 </p>
+
+<table>
+<tr>
+<td width="45%"><img src="docs/images/motion-preview.gif" alt="The tool menu's motion preview cycling bump, turn and brake" width="100%"></td>
+<td>
+
+**In the tool menu**
+
+- **BUMP**: side view over a bump. Watch the hull pitch and count the bounces.
+- **TURN**: rear view in a hard left turn. The hull leans onto its outside springs.
+- **BRAKE**: side view of a hard stop. The nose dips.
+- Springs turn from amber to red as they squash, and their coils bunch up.
+- **SPRINGS / SETTLES / LEAN / DIVE** say it in words: `MEDIUM`, `ONE BOUNCE`, `FLAT`.
+- Click a tab to hold that scene. *Still pictures* in Display freezes it.
+- Every slider says what its value does as you drag it.
+
+</td>
+</tr>
+</table>
 
 ## Features
 
@@ -29,6 +55,7 @@ damped suspension that holds that exact ride height, with the minimum number of 
   ropes. Rebuilding replaces the old links between that wheel and the baseplate.
 - **Stable by design.** Automatic damping is capped below the point where VPhysics starts to shake light wheels,
   and the HUD tells you when that happens.
+- **See it before you build.** A live animation of your vehicle on your settings, with the result in plain words.
 
 ## Install
 
@@ -96,8 +123,8 @@ sprung centre of mass. Spring `k = m (2 pi f)^2`, damping `c = 2 zeta sqrt(k m)`
 
 ## Settings
 
-All settings are in the tool menu, which has a live side-view preview of one wheel bouncing on your current
-settings. Right click any slider to reset it.
+All settings are in the tool menu, under the motion preview (see [See it move](#see-it-move)). Each slider shows what
+its value will do as you drag it. Right click any slider to reset it.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -122,11 +149,12 @@ settings. Right click any slider to reset it.
 | Cap up travel at the mass centre | off | |
 | Droop | 0 (off) | Maximum down travel, adds one rope per wheel |
 | **Manual overrides** | | Spring constant, damping and preload for all wheels (0 or -1 = automatic) |
-| **Display** | | Lines, aim card, ghost wheels, sounds, Half-Life crosshair, HUD size |
+| **Display** | | Lines, aim card, ghost wheels, sounds, Half-Life crosshair, still pictures instead of the moving preview, HUD size |
 
 ## Tuning
 
 - **Start with the defaults** (1.5 Hz, 0.7). Most tanks are happy between 1.3 and 2.0 Hz.
+- **Tune by watching, not by guessing.** Drag a slider and watch the preview and its four words change.
 - **Leans too much in turns or feels like a car:** raise the bounce frequency (try 2.0 Hz).
 - **Crashes over bumps:** lower the frequency, or add a bump stop.
 - **Rocks back and forth after a bump:** raise the damping ratio toward 0.7.
@@ -157,11 +185,13 @@ it on paste, rotated pastes included. The stock GMod duplicator does not, so use
 ## Development
 
 - `luajit tests/test_math.lua` checks the maths (80 checks).
+- `luajit tests/test_motion.lua` checks the motion preview model against closed-form answers.
 - `luajit tests/test_fx_smoke.lua` runs every client draw path against a strict stub of the GMod API.
 - `selftest/zz_ss_selftest` holds physics self-tests for a dedicated server. They only run when the server's
   `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt` or `run_pivot.txt`), so the folder
   is safe to leave installed.
-- `python tools/make_art.py` redraws every image in `docs/images` (needs Pillow and Trebuchet MS).
+- `python tools/make_art.py` redraws every image and animation in `docs/images` (needs Pillow, Trebuchet MS and
+  LuaJIT; the animations run the tool's own `motion.lua`).
 - [`DESIGN.md`](DESIGN.md) lists the visual rules.
 
 ## License

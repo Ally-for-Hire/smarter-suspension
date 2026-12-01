@@ -15,6 +15,7 @@ ScrH = function() return 1080 end
 CurTime = RealTime
 Color = function(r, g, b, a) return { r = r, g = g, b = b, a = a or 255 } end
 Material = function() return {} end
+include = function(path) return dofile("lua/" .. path) end
 local VM = {}
 VM.__index = VM
 function VM:Dot(o) return self.x * o.x + self.y * o.y + self.z * o.z end
@@ -39,7 +40,8 @@ color_black = Color(0, 0, 0)
 
 local hooks = {}
 hook = { Add = function(ev, id, fn) hooks[ev .. "/" .. id] = fn end }
-local convars = { bump_height = 12 }
+local convars = { bump_height = 12, reduce_motion = 0, frequency = 1.5, damping_ratio = 0.7, equal_stiffness = 0, bias = 0,
+	override_constant = 0, override_damping = 0 }
 GetConVar = function(n)
 	local key = n:gsub("^smarter_suspension_", "")
 	return {
@@ -53,7 +55,8 @@ local fonts, schemeFonts = {}, { HudNumbers = true, HudNumbersGlow = true }
 local function needFont(f) assert(fonts[f] or schemeFonts[f], "'" .. tostring(f) .. "' isn't a valid font") end
 surface = stubtbl("surface.", { "SetDrawColor", "DrawRect", "DrawLine", "DrawOutlinedRect", "DrawPoly", "SetMaterial",
 	"DrawTexturedRect", "SetAlphaMultiplier", "PlaySound" })
-surface.CreateFont = function(name) fonts[name] = true end
+local fontSize = {}
+surface.CreateFont = function(name, data) fonts[name] = true fontSize[name] = data and data.size end
 surface.SetFont = needFont
 surface.GetTextSize = function(s) return #s * 7, 14 end
 draw = {
@@ -169,6 +172,63 @@ local function runAll(FX, label)
 	FX.Header({ AddItem = function() end })
 	FX.Section({ AddItem = function() end }, "01", "Ride")
 	for _, p in ipairs(panels) do if p.Paint then p.Paint(p, 330, 132) p.Paint(p, 330, 34) end end
+	-- Accessibility: every menu text colour pair passes WCAG AA (4.5:1); text is never tiny.
+	do
+		local function lum(c)
+			local function ch(v) v = v / 255 return v <= 0.03928 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
+			return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
+		end
+		for _, pair in ipairs(FX.TEXT_PAIRS) do
+			local a, b = lum(pair[1]), lum(pair[2])
+			local ratio = (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05)
+			assert(ratio >= 4.5, ("%s: contrast %.2f for %d,%d,%d on %d,%d,%d"):format(label, ratio, pair[1].r, pair[1].g, pair[1].b, pair[2].r, pair[2].g, pair[2].b))
+		end
+		for _, f in ipairs({ "SSHL_MenuTitle", "SSHL_MenuSub", "SSHL_MenuNote" }) do assert(fontSize[f] >= 16, label .. ": menu font " .. f) end
+		for _, f in ipairs({ "SSHL_Label", "SSHL_LabelSm", "SSHL_Text", "SSHL_Key" }) do assert(fontSize[f] >= 13, label .. ": HUD font " .. f) end
+		local said
+		local sl = FX.Slider({ AddItem = function() end }, "Bounce frequency (Hz)", "smarter_suspension_frequency", 0.5, 4, 2, function(v) said = v return "Medium" end)
+		assert(sl:GetTall() == 70, label .. ": a described slider makes room for its line")
+		sl.Paint(sl, 330, 70)
+		assert(said == 1.5, label .. ": the description sees the live value")
+	end
+	-- Motion preview: every scene, example tank and a real selection, animated and still, tab clicks, tipping.
+	do
+		local prev = FX.previewPanel
+		assert(prev and prev:GetTall() == FX.PREVIEW_H, label .. ": preview panel")
+		local function finite(x) return x == x and x > -1e6 and x < 1e6 end
+		for _, src in ipairs({ { wheels = {}, base = 0 }, full }) do
+			FX.SetView(src)
+			T = T + 1
+			local c = FX.MotionData()
+			assert(c.real == (src == full), label .. ": preview source")
+			assert(#c.frames == 3 and #c.side >= 2 and #c.rear >= 2, label .. ": preview scenes and columns")
+			for _, F in ipairs(c.frames) do
+				for _, fr in ipairs(F) do assert(finite(fr.z) and finite(fr.th) and finite(fr.ph) and finite(fr.dist), label .. ": finite frames") end
+			end
+			for _ = 1, 3 * 280 do T = T + 0.016 prev.Paint(prev, 330, FX.PREVIEW_H) end
+		end
+		prev.CursorPos = function() return 300, 10 end
+		prev:OnMousePressed(MOUSE_LEFT)
+		assert(FX.motion.pinned and FX.motion.scene == 3, label .. ": tab click holds the scene")
+		T = T + 20 prev.Paint(prev, 330, FX.PREVIEW_H)
+		assert(FX.motion.scene == 3, label .. ": held scene does not advance")
+		prev:OnMousePressed(MOUSE_LEFT)
+		assert(not FX.motion.pinned, label .. ": second click resumes cycling")
+		prev.CursorPos = function() return 120, 10 end
+		convars.reduce_motion = 1
+		local before = FX.motion.scene
+		for _ = 1, 50 do T = T + 0.1 prev.Paint(prev, 330, FX.PREVIEW_H) end
+		assert(FX.motion.scene == before, label .. ": still pictures do not cycle")
+		convars.reduce_motion = 0
+		FX.SetView({ wheels = {}, base = 0 })
+		convars.override_constant = 50 -- far too soft: the hull tips, the readout says so
+		T = T + 1
+		local c = FX.MotionData()
+		assert(c.words.lean == "TIPS OVER", label .. ": tipping is reported")
+		for _, F in ipairs(c.frames) do for _, fr in ipairs(F) do assert(finite(fr.z) and finite(fr.ph), label .. ": tipping stays finite") end end
+		prev.Paint(prev, 330, FX.PREVIEW_H)
+		convars.override_constant = 0
+	end
 	-- Geometry sits exactly where Build puts it: spring anchor = centre + travel * spring length,
 	-- arm anchor = centre + (arm * side + right) * R / sqrt 2.
 	FX.SetView(full)

@@ -1,13 +1,16 @@
 """Draws the README and Workshop art for Smarter Suspension in the tool's own HL2 / HEV style.
 
-    python tools/make_art.py            -> docs/images/*.png and dist/icon.jpg
+    python tools/make_art.py            -> docs/images/*.png, docs/images/*.gif and dist/icon.jpg
 
-Needs Pillow and the Trebuchet MS font (ships with Windows; pass --fonts DIR elsewhere).
-Everything is drawn at 4x and downsampled so lines stay crisp.
+Needs Pillow, the Trebuchet MS font (ships with Windows; pass --fonts DIR elsewhere) and LuaJIT on PATH: the
+animations run lua/smarter_suspension/motion.lua (the exact model behind the in-game preview) through
+tools/motion_dump.lua and only draw what it returns. Stills are drawn at 4x and animations at 2x, then downsampled.
 """
 import argparse
+import json
 import math
 import os
+import subprocess
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
@@ -25,26 +28,45 @@ SS = 4  # supersampling
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+_BG_CACHE, _FONT_CACHE = {}, {}
+
+
 class Canvas:
-    def __init__(self, w, h, fonts):
-        self.w, self.h = w, h
-        self.img = Image.new("RGB", (w * SS, h * SS), BG0)
+    def __init__(self, w, h, fonts, ss=SS):
+        self.w, self.h, self.ss = w, h, ss
+        key = (w, h, ss)
+        if key not in _BG_CACHE:
+            bg = Image.new("RGB", (w * ss, h * ss), BG0)
+            d = ImageDraw.Draw(bg)
+            for y in range(h * ss):  # soft vertical vignette
+                t = max(0.0, min(1.0, 1 - abs(y / (h * ss) - 0.55) * 1.6))
+                c = tuple(int(BG0[i] + (BG1[i] - BG0[i]) * t) for i in range(3))
+                d.line([(0, y), (w * ss, y)], fill=c)
+            _BG_CACHE[key] = bg
+        self.img = _BG_CACHE[key].copy()
         self.d = ImageDraw.Draw(self.img)
-        self.glow = Image.new("RGB", (w * SS, h * SS), (0, 0, 0))
+        self.glow = Image.new("RGB", (w * ss, h * ss), (0, 0, 0))
         self.g = ImageDraw.Draw(self.glow)
         self.fonts = fonts
-        for y in range(h * SS):  # soft vertical vignette
-            t = max(0.0, min(1.0, 1 - abs(y / (h * SS) - 0.55) * 1.6))
-            c = tuple(int(BG0[i] + (BG1[i] - BG0[i]) * t) for i in range(3))
-            self.d.line([(0, y), (w * SS, y)], fill=c)
 
     def font(self, size, bold=True):
-        name = "trebucbd.ttf" if bold else "trebuc.ttf"
-        return ImageFont.truetype(os.path.join(self.fonts, name), int(size * SS))
+        key = (size, bold, self.ss)
+        if key not in _FONT_CACHE:
+            name = "trebucbd.ttf" if bold else "trebuc.ttf"
+            _FONT_CACHE[key] = ImageFont.truetype(os.path.join(self.fonts, name), int(size * self.ss))
+        return _FONT_CACHE[key]
 
-    @staticmethod
-    def p(v):
-        return int(round(v * SS))
+    def tw(self, s, size, bold=True):
+        return self.d.textlength(s, font=self.font(size, bold)) / self.ss
+
+    def p(self, v):
+        return int(round(v * self.ss))
+
+    def poly(self, pts, outline=AMBER, width=2, fill=None):
+        q = [(self.p(x), self.p(y)) for x, y in pts]
+        if fill:
+            self.d.polygon(q, fill=fill)
+        self.d.line(q + [q[0]], fill=outline, width=self.p(width), joint="curve")
 
     def box(self, x0, y0, x1, y1, r=8, outline=AMBER, width=2, fill=BOX):
         p = self.p
@@ -76,20 +98,23 @@ class Canvas:
 
     def keycap(self, x, cy, label, size=18):
         f = self.font(size)
-        tw = self.d.textlength(label, font=f) / SS
+        tw = self.d.textlength(label, font=f) / self.ss
         w, h = tw + 18, size + 12
         self.box(x, cy - h / 2, x + w, cy + h / 2, r=5, outline=AMBER, width=2, fill=(0, 0, 0))
         self.text((x + w / 2, cy), label, size, AMBER, anchor="mm")
         return w
 
-    def save(self, path, fmt="PNG", bloom=0.22, scanlines=True):
+    def render(self, bloom=0.22, scanlines=True):
         glow = self.glow.filter(ImageFilter.GaussianBlur(self.p(8)))
-        out = ImageChops.add(self.img, Image.eval(glow, lambda v: int(v * bloom)))
+        out = ImageChops.add(self.img, glow.point(lambda v: int(v * bloom)))
         if scanlines:
             sl = ImageDraw.Draw(out)
-            for y in range(0, self.h * SS, self.p(3)):
-                sl.line([(0, y), (self.w * SS, y)], fill=(0, 0, 0), width=1)
-        out = out.resize((self.w, self.h), Image.LANCZOS)
+            for y in range(0, self.h * self.ss, self.p(3)):
+                sl.line([(0, y), (self.w * self.ss, y)], fill=(0, 0, 0), width=1)
+        return out.resize((self.w, self.h), Image.LANCZOS)
+
+    def save(self, path, fmt="PNG", bloom=0.22, scanlines=True):
+        out = self.render(bloom, scanlines)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         if fmt == "JPEG":
             out.save(path, "JPEG", quality=92)
@@ -158,7 +183,7 @@ def banner(fonts, path):
     x = 80
     for tag in ("4 CONSTRAINTS PER WHEEL", "ADVDUPE2 SAFE", "NO CONTENT NEEDED"):
         f = c.font(15)
-        tw = c.d.textlength(tag, font=f) / SS
+        tw = c.d.textlength(tag, font=f) / c.ss
         c.box(x, 350, x + tw + 26, 380, r=6, outline=AMBER, width=2)
         c.text((x + 13, 365), tag, 15, AMBER, anchor="lm")
         x += tw + 40
@@ -183,7 +208,7 @@ def steps(fonts, path):
         kw = 0
         f = c.font(18)
         for kind, lab in keys:
-            kw += (c.d.textlength(lab, font=f) / SS + 18 if kind == "key" else 22) + 8
+            kw += (c.d.textlength(lab, font=f) / c.ss + 18 if kind == "key" else 22) + 8
         kx = x + w / 2 - kw / 2
         for kind, lab in keys:
             if kind == "key":
@@ -240,6 +265,275 @@ def physics(fonts, path):
         y += 66
     c.save(path)
 
+# Animations ---------------------------------------------------------------------------------------------
+# Drawn from the tool's own motion model (lua/smarter_suspension/motion.lua via tools/motion_dump.lua), with the
+# same views, enlargement factors and words as the in-game menu preview in lua/smarter_suspension/cl_fx.lua.
+SCENES = [("bump", "BUMP", "DRIVING OVER A BUMP", None, 2), ("turn", "TURN", "DRIVING STRAIGHT", "HARD LEFT TURN", 5),
+          ("brake", "BRAKE", "ROLLING", "HARD STOP", 5)]
+MENU_BG, MENU_TXT, MENU_ON = (10, 8, 4), (255, 236, 160), (40, 32, 8)
+
+
+def columns(st, axis, pick):
+    best = {}
+    for i, s in enumerate(st):
+        k = math.floor(s[axis] / 4 + 0.5)
+        if k not in best or pick(s, st[best[k]]):
+            best[k] = i
+    return sorted(best.values(), key=lambda i: st[i][axis])
+
+
+def motion_cases(*cases):
+    """Runs the tool's motion model through LuaJIT; one dict per (bounce frequency, damping ratio)."""
+    args = ["%g:%g" % cs for cs in cases]
+    out = subprocess.run(["luajit", "tools/motion_dump.lua"] + args, cwd=ROOT, capture_output=True, text=True, check=True)
+    data = json.loads(out.stdout)
+    for case in data:
+        g = case["geom"]
+        st = g["stations"]
+        g["side"] = columns(st, "x", lambda a, b: a["y"] > b["y"])  # near (right) side
+        g["rear"] = columns(st, "y", lambda a, b: a["x"] < b["x"])  # rearmost wheel per side
+        for kind, sc in case["scenes"].items():
+            dist = 0.0
+            for fr in sc["frames"]:
+                dist += sc["speed"] / 60 * ((1 - 0.9 * fr["a"]) if kind == "brake" else 1)
+                fr["dist"] = dist
+                if kind == "bump":
+                    fr["bx"] = g["x1"] - (sc["speed"] * fr["t"] - sc["lead"])
+    return data
+
+
+def bump_at(s, height, length):
+    if s <= 0 or s >= length:
+        return 0.0
+    return height * 0.5 * (1 - math.cos(2 * math.pi / length * s))
+
+
+def mix(a, b, t):
+    t = max(0.0, min(1.0, t))
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def coil(c, ax, ay, bx, by, wd, turns, col, width):
+    dx, dy = bx - ax, by - ay
+    ln = math.hypot(dx, dy) or 1.0
+    nx, ny = -dy / ln * wd, dx / ln * wd
+    pts = [(ax, ay)]
+    for i in range(1, turns * 2 + 1):
+        u = i / (turns * 2)
+        side = 0 if i == turns * 2 else (1 if i % 2 == 0 else -1)
+        pts.append((ax + dx * u + nx * side, ay + dy * u + ny * side))
+    c.line(pts, col, width, glow=True)
+
+
+def hull(c, ax, ay, bx, by, hh, lw, ghost=False):
+    pts = [(ax, ay - hh), (bx, by - hh), (bx, by), (ax, ay)]
+    if ghost:
+        c.poly(pts, AMBER_DARK, lw * 0.7)
+        return
+    c.poly(pts, AMBER, lw, fill=(44, 35, 11))
+    n = 9
+    for i in range(1, n):  # armour panel seams
+        u = i / n
+        x, y = ax + (bx - ax) * u, ay + (by - ay) * u
+        c.line([(x, y - hh + 4), (x, y - 4)], AMBER_DARK, lw * 0.5)
+
+
+def chevrons(c, x, y, sz, sgn, col, lw):
+    for k in range(2):
+        ox = x + k * sz * 0.9 * sgn
+        c.line([(ox - sz * 0.6 * sgn, y - sz * 0.6), (ox, y), (ox - sz * 0.6 * sgn, y + sz * 0.6)], col, lw, glow=True)
+
+
+def draw_side(c, case, kind, fr, E, X, Y, W, H, lw=2.0):
+    g, sc, st = case["geom"], case["scenes"][kind], case["geom"]["stations"]
+    r = g["r"]
+    s = min(W * 0.8 / ((g["x1"] - g["x0"]) + 2.4 * r), H * 0.6 / (3.5 * r))
+    cx = X + W / 2 - (g["x0"] + g["x1"]) / 2 * s
+    gy = Y + H - 18
+    wcy, k = gy - r * s, s * E
+    hb, hh = wcy - 1.6 * r * s, 0.9 * r * s
+    road = []
+    for i in range(121):
+        sx = X + 4 + (W - 8) * i / 120
+        u = bump_at((sx - cx) / s - fr["bx"], sc["bump"], sc["bumpLen"]) if "bx" in fr else 0.0
+        road.append((sx, gy - u * k))
+    c.line(road, AMBER, lw, glow=True)
+    hx = X + 12 - (fr["dist"] * s) % 16
+    while hx < X + W - 6:
+        if hx > X + 8:
+            c.line([(hx, gy + 5), (hx - 5, gy + 11)], AMBER_DARK, lw * 0.6)
+        hx += 16
+    ax, bx = g["x0"] - 0.7 * r, g["x1"] + 0.7 * r
+    hull(c, cx + ax * s, hb, cx + bx * s, hb, hh, lw, ghost=True)
+    hull(c, cx + ax * s, hb - (fr["z"] + ax * fr["th"]) * k, cx + bx * s, hb - (fr["z"] + bx * fr["th"]) * k, hh, lw)
+    spin = fr["dist"] / r
+    R = r * s
+    for i in g["side"]:
+        p = st[i]
+        sx = cx + p["x"] * s
+        wy = wcy - fr["u"][i] * k
+        top = hb - (fr["z"] + p["x"] * fr["th"] + p["y"] * fr["ph"]) * k
+        coil(c, sx, top, sx, wy, max(3, R * 0.3), 6, mix(AMBER, RED, fr["comp"][i] * E / (1.6 * r) * 1.6), lw)
+        c.circle(sx, wy, R, AMBER, lw * 1.4, fill=BOX, glow=True)
+        c.circle(sx, wy, R * 0.74, AMBER_DIM, lw * 0.6)
+        for q in range(3):
+            a = -spin + q * 2.094
+            c.line([(sx, wy), (sx + math.cos(a) * R * 0.7, wy + math.sin(a) * R * 0.7)], AMBER, lw)
+        c.circle(sx, wy, max(2, R * 0.2), BLUE, lw)
+
+
+def draw_rear(c, case, fr, E, X, Y, W, H, lw=2.0):
+    g, st = case["geom"], case["geom"]["stations"]
+    r = g["r"]
+    s = min(W * 0.7 / ((g["y1"] - g["y0"]) + 1.6 * r), H * 0.6 / (3.5 * r))
+    cx = X + W / 2 - (g["y0"] + g["y1"]) / 2 * s
+    gy = Y + H - 18
+    wcy, k = gy - r * s, s * E
+    hb, hh = wcy - 1.6 * r * s, 0.9 * r * s
+    c.line([(X + 4, gy), (X + W - 4, gy)], AMBER, lw, glow=True)
+    ay, by = g["y0"] - 0.5 * r, g["y1"] + 0.5 * r
+    hull(c, cx + ay * s, hb, cx + by * s, hb, hh, lw, ghost=True)
+    hull(c, cx + ay * s, hb - (fr["z"] + ay * fr["ph"]) * k, cx + by * s, hb - (fr["z"] + by * fr["ph"]) * k, hh, lw)
+    tw, R = max(6, 0.6 * r * s), r * s
+    for i in g["rear"]:
+        p = st[i]
+        sx = cx + p["y"] * s
+        top = hb - (fr["z"] + p["x"] * fr["th"] + p["y"] * fr["ph"]) * k
+        coil(c, sx, top, sx, wcy, max(3, R * 0.3), 6, mix(AMBER, RED, fr["comp"][i] * E / (1.6 * r) * 1.6), lw)
+        c.box(sx - tw / 2, wcy - R, sx + tw / 2, wcy + R, r=4, outline=AMBER, width=lw * 1.2, fill=BOX)
+        step = max(4, R * 0.4)
+        ty = wcy - R + (fr["dist"] * s) % step
+        while ty < wcy + R - 3:
+            if ty > wcy - R + 3:
+                c.line([(sx - tw / 2 + 4, ty), (sx + tw / 2 - 4, ty)], AMBER_DIM, lw * 0.5)
+            ty += step
+    if fr["a"] > 0.02:  # turning left: the hull goes left, its weight swings right
+        chevrons(c, X + 22, Y + 46, 11, -1, mix(BOX, AMBER, fr["a"]), lw)
+
+
+def draw_scene(c, case, si, fr, X, Y, W, H, lw=2.0, caption=16):
+    kind, _, idle, active, E = SCENES[si]
+    c.box(X, Y, X + W, Y + H, r=6, outline=AMBER_DARK, width=1, fill=None)
+    if kind == "turn":
+        draw_rear(c, case, fr, E, X, Y, W, H, lw)
+    else:
+        draw_side(c, case, kind, fr, E, X, Y, W, H, lw)
+    live = active and fr["a"] > 0.05
+    c.text((X + 10, Y + 8), active if live else idle, caption, AMBER if live else MENU_TXT, glow=live)
+    c.text((X + W - 10, Y + 8), "MOTION x%d" % E, caption, MENU_TXT, anchor="ra")
+
+
+def readout(case, si):
+    m, w = case["metrics"], case["words"]
+    tips = m["tips"]
+    return [("SPRINGS", "%.1f Hz" % m["freq"], w["freq"], True),
+            ("SETTLES", "%.1f s" % m["settle"], w["bounce"], si == 0),
+            ("LEAN", "--" if tips else "%.1f°" % m["lean"], w["lean"], si == 1),
+            ("DIVE", "--" if tips else "%.1f°" % m["dive"], w["dive"], si == 2)]
+
+
+def draw_rows(c, case, si, X, Y, W, row=28, size=18):
+    for label, num, word, on in readout(case, si):
+        c.box(X, Y, X + W, Y + row - 4, r=4, outline=AMBER_DARK if on else MENU_BG, width=1, fill=MENU_ON if on else MENU_BG)
+        if on:
+            c.box(X, Y + 4, X + 3, Y + row - 8, r=1, outline=AMBER, width=1, fill=AMBER)
+        cy = Y + (row - 4) / 2
+        c.text((X + 12, cy), label, size, MENU_TXT, anchor="lm")
+        c.text((X + 112, cy), num, size, AMBER, anchor="lm")
+        c.text((X + W - 10, cy), word, size, RED if word == "TIPS OVER" else AMBER, anchor="rm")
+        Y += row
+
+
+def timeline(case, step, hold=0.6):
+    """(scene index, frame index, duration ms) for one pass through every scene."""
+    out = []
+    for si, scene in enumerate(SCENES):
+        frames = case["scenes"][scene[0]]["frames"]
+        idx = list(range(0, len(frames), step))
+        for j, fi in enumerate(idx):
+            out.append((si, fi, int(1000 * step / 60) + (int(hold * 1000) if j == len(idx) - 1 else 0)))
+    return out
+
+
+def save_gif(frames, durations, path, colors=128):
+    # one shared palette for every frame (no colour flicker), built from a spread of frames
+    picks = frames[:: max(1, len(frames) // 8)][:8]
+    sheet = Image.new("RGB", (frames[0].width, frames[0].height * len(picks)))
+    for i, f in enumerate(picks):
+        sheet.paste(f, (0, i * f.height))
+    pal = sheet.quantize(colors=colors, method=Image.Quantize.MEDIANCUT)
+    q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    q[0].save(path, save_all=True, append_images=q[1:], duration=durations, loop=0, disposal=1)
+    print("wrote", os.path.relpath(path, ROOT), frames[0].size, len(frames), "frames,", os.path.getsize(path) // 1024, "KB")
+
+
+def preview_gif(fonts, path, case):
+    """The tool menu's motion preview, as players see it while tuning."""
+    W, TAB, ANIM, ROW, FOOT = 440, 36, 200, 30, 34
+    H = TAB + 8 + ANIM + 10 + 4 * ROW + FOOT
+    frames, durs = [], []
+    for si, fi, ms in timeline(case, 2):
+        c = Canvas(W, H, fonts, ss=2)
+        c.box(0, 0, W - 1, H - 1, r=8, outline=AMBER_DIM, width=1, fill=MENU_BG)
+        tw = (W - 16) / 3
+        for i, scene in enumerate(SCENES):
+            x = 8 + i * tw
+            act = i == si
+            c.box(x + 2, 6, x + tw - 2, TAB, r=5, outline=AMBER, width=1, fill=AMBER if act else MENU_BG)
+            c.text((x + tw / 2, 6 + (TAB - 6) / 2), scene[1], 18, MENU_BG if act else MENU_TXT, anchor="mm")
+        fr = case["scenes"][SCENES[si][0]]["frames"][fi]
+        draw_scene(c, case, si, fr, 8, TAB + 8, W - 16, ANIM, lw=1.6)
+        draw_rows(c, case, si, 8, TAB + 8 + ANIM + 10, W - 16, ROW)
+        c.text((W / 2, H - FOOT / 2 - 2), "EXAMPLE TANK. SELECT WHEELS TO SEE YOURS", 15, MENU_TXT, anchor="mm")
+        frames.append(c.render(bloom=0.16))
+        durs.append(ms)
+    save_gif(frames, durs, path)
+
+
+def compare_gif(fonts, path, cases, names):
+    """The same tank on three settings, side by side."""
+    W, H, colw, gap = 1280, 500, 400, 20
+    x0 = (W - 3 * colw - 2 * gap) / 2
+    frames, durs = [], []
+    for si, fi, ms in timeline(cases[0], 3, hold=0.8):
+        c = Canvas(W, H, fonts, ss=2)
+        c.text((W / 2, 22), "SAME TANK, THREE SETTINGS", 24, AMBER, anchor="ma", glow=True)
+        for j, case in enumerate(cases):
+            X = x0 + j * (colw + gap)
+            c.text((X + 4, 66), names[j], 22, AMBER, glow=j == 1)
+            c.text((X + colw - 4, 70), "%.1f Hz   DAMPING %.2f" % (case["frequency"], case["zeta"]), 16, MENU_TXT, anchor="ra")
+            frames_k = case["scenes"][SCENES[si][0]]["frames"]
+            draw_scene(c, case, si, frames_k[min(fi, len(frames_k) - 1)], X, 98, colw, 230, lw=1.8)
+            draw_rows(c, case, si, X, 342, colw, 30)
+        frames.append(c.render(bloom=0.16))
+        durs.append(ms)
+    save_gif(frames, durs, path)
+
+
+def banner_gif(fonts, path, case):
+    """The README hero: the banner with a tank rolling over a bump on the default settings."""
+    sc = case["scenes"]["bump"]["frames"]
+    frames, durs = [], []
+    for fi in range(0, len(sc), 2):
+        c = Canvas(1280, 420, fonts, ss=2)
+        c.text((80, 92), "SMARTER", 34, glow=True)
+        c.text((76, 128), "SUSPENSION", 92, glow=True)
+        c.line([(80, 248), (640, 248)], (160, 128, 40), 2)
+        c.text((80, 270), "A Garry's Mod tool. Place your wheels, click, deploy:", 24, WHITE, bold=False)
+        c.text((80, 304), "a level, damped suspension from your contraption's real masses.", 24, WHITE, bold=False)
+        x = 80
+        for tag in ("4 CONSTRAINTS PER WHEEL", "ADVDUPE2 SAFE", "NO CONTENT NEEDED"):
+            tw = c.tw(tag, 15)
+            c.box(x, 350, x + tw + 26, 380, r=6, outline=AMBER, width=2)
+            c.text((x + 13, 365), tag, 15, AMBER, anchor="lm")
+            x += tw + 40
+        draw_scene(c, case, 0, sc[fi], 806, 66, 430, 290, lw=2.2, caption=16)
+        c.brackets(798, 58, 1244, 364, L=22, col=WHITE, width=3)
+        frames.append(c.render(bloom=0.2))
+        durs.append(33 + (500 if fi + 2 >= len(sc) else 0))
+    save_gif(frames, durs, path)
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -252,6 +546,10 @@ def main():
     steps(a.fonts, os.path.join(img, "steps.png"))
     install(a.fonts, os.path.join(img, "install.png"))
     physics(a.fonts, os.path.join(img, "physics.png"))
+    soft, medium, firm = motion_cases((1.0, 0.25), (1.5, 0.7), (2.5, 0.7))
+    banner_gif(a.fonts, os.path.join(img, "banner.gif"), medium)
+    preview_gif(a.fonts, os.path.join(img, "motion-preview.gif"), medium)
+    compare_gif(a.fonts, os.path.join(img, "compare.gif"), [soft, medium, firm], ["SOFT", "DEFAULT", "FIRM"])
 
 
 if __name__ == "__main__":

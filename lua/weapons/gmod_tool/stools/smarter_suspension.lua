@@ -128,7 +128,7 @@ if SERVER then
 				e = st.wheel:EntIndex(), cL = round(st.centerL, 1),
 				k = round(st.constant, 0), c = round(st.damping, 0), p = round(st.preload, 2),
 				m = round(st.massShare, 0), f = round(st.frequency, 2), z = round(st.zeta, 2),
-				wm = round(st.wheelMass, 0), ul = st.upLimit and round(st.upLimit, 1),
+				wm = round(st.wheelMass, 0), r = round(st.radius, 1), ul = st.upLimit and round(st.upLimit, 1),
 				dl = st.droopLimit and round(st.droopLimit, 1),
 			}
 		end
@@ -254,9 +254,59 @@ if CLIENT then
 	end
 
 	-- Menu controls are painted by cl_fx.lua (HEV style); stock Derma only if that file failed to load.
-	local function slider(cp, label, cvar, lo, hi, dec)
-		if fx() then return fx().Slider(cp, label, cvar, lo, hi, dec) end
+	local function slider(cp, label, cvar, lo, hi, dec, describe)
+		if fx() then return fx().Slider(cp, label, cvar, lo, hi, dec, describe) end
 		return cp:NumSlider(label, cvar, lo, hi, dec)
+	end
+
+	-- What each value will do, in a few plain words (shown live under the slider). Keep each under ~34 characters.
+	local function on(name) local cv = GetConVar("smarter_suspension_" .. name) return cv and cv:GetBool() end
+	local SAY = {
+		frequency = function(v)
+			if v < 0.9 then return "Very soft: floats and leans a lot" end
+			if v < 1.2 then return "Soft: comfy, leans in turns" end
+			if v <= 2.2 then return "Medium: right for most tanks" end
+			if v <= 3 then return "Firm: flat, a little harsh" end
+			return "Very firm: flat, crashes on bumps"
+		end,
+		damping_ratio = function(v)
+			if v < 0.3 then return "Bouncy: keeps rocking after bumps" end
+			if v < 0.55 then return "Lively: a bounce or two" end
+			if v <= 0.9 then return "Settled: about one bounce" end
+			if v <= 1.1 then return "Tight: no bounce at all" end
+			return "Stiff: slow to recover, may jitter"
+		end,
+		rdamping = function(v)
+			if v <= 0 then return "Off" end
+			return v < 0.5 and "Light extra calming" or "Calms wheel and hull wobble"
+		end,
+		bias = function(v)
+			if math.abs(v) < 0.05 then return "Even: front and rear alike" end
+			return v > 0 and "Firmer front, softer rear" or "Firmer rear, softer front"
+		end,
+		travel_angle = function(v)
+			if on("auto_angle") then return "Set from the bump height below" end
+			if v <= 0 then return "Straight up and down" end
+			return v < 15 and "Rises slightly backwards" or "Rises backwards (trailing arms)"
+		end,
+		bump_height = function()
+			return on("auto_angle") and "Used for the travel angle" or "Used by the preview's bump only"
+		end,
+		radius = function(v) return v <= 0 and "Auto: measured from each wheel" or "Same radius for every wheel" end,
+		ride_offset = function(v)
+			if v == 0 then return "Hull sits where you built it" end
+			return ("Hull sits %g units %s"):format(math.abs(v), v > 0 and "higher" or "lower")
+		end,
+		arm_length = function(v) return v < 500 and "Short: wheels swing in an arc" or "Long: nearly straight travel" end,
+		spring_length = function() return "Must be longer than the preload" end,
+		up_limit = function(v) return v <= 0 and "Off" or ("Wheels rise at most %g units"):format(v) end,
+		droop_limit = function(v) return v <= 0 and "Off" or ("Wheels drop at most %g units"):format(v) end,
+		override_constant = function(v) return v <= 0 and "Auto: from mass and bounce rate" or "Same spring on every wheel" end,
+		override_damping = function(v) return v <= 0 and "Auto: from mass and damping ratio" or "Not capped: light wheels may shake" end,
+		override_preload = function(v) return v < 0 and "Auto: holds your ride height" or "Fixed: ride height may change" end,
+	}
+	local function rideSlider(cp, label, name, lo, hi, dec)
+		return slider(cp, label, "smarter_suspension_" .. name, lo, hi, dec, SAY[name])
 	end
 
 	local function check(cp, label, cvar)
@@ -280,41 +330,44 @@ if CLIENT then
 		button(cp, "Clear selection", "smarter_suspension_clear")
 
 		section(cp, "01", "Ride")
-		slider(cp, "Bounce frequency (Hz)", "smarter_suspension_frequency", 0.5, 4, 2)
-		note(cp, "Lower = softer and floatier, higher = firmer with less lean. 1.3-1.8 suits most tanks.")
-		slider(cp, "Damping ratio", "smarter_suspension_damping_ratio", 0.1, 1.5, 2)
-		note(cp, "0.7 settles a bump in about one bounce. Very high values can jitter in VPhysics.")
-		slider(cp, "Relative damping", "smarter_suspension_rdamping", 0, 1, 2)
-		note(cp, "Extra damping of all relative wheel/hull motion. 1.0 is what the tested MT-8 used.")
-		slider(cp, "Front stiffness bias", "smarter_suspension_bias", -0.5, 0.5, 2)
-		note(cp, "+ stiffens the front and softens the rear (calms oversteer). The hull stays level either way.")
+		rideSlider(cp, "Bounce frequency (Hz)", "frequency", 0.5, 4, 2)
+		note(cp, "How fast the hull bounces. Higher leans and dives less but rides harder. Watch LEAN and DIVE above.")
+		rideSlider(cp, "Damping ratio", "damping_ratio", 0.1, 1.5, 2)
+		note(cp, "How quickly a bounce dies out. Watch SETTLES above while you drag.")
+		rideSlider(cp, "Relative damping", "rdamping", 0, 1, 2)
+		rideSlider(cp, "Front stiffness bias", "bias", -0.5, 0.5, 2)
+		note(cp, "The hull stays level either way. A firmer front can calm a tank that turns in too eagerly.")
 		check(cp, "Equal spring constants (instead of equal bounce rate)", "smarter_suspension_equal_stiffness")
-		note(cp, "Off: every wheel bounces at the same rate. On: same constant everywhere, preload follows the load.")
+		note(cp, "Off: every wheel bounces at the same rate. On: same spring everywhere, preload follows the load.")
 
 		section(cp, "02", "Geometry")
-		slider(cp, "Travel angle (deg)", "smarter_suspension_travel_angle", 0, 45, 1)
-		note(cp, "Wheels move backwards as they rise, like a tank's trailing arms. Helps on bumps and curbs.")
+		rideSlider(cp, "Travel angle (deg)", "travel_angle", 0, 45, 1)
+		note(cp, "Wheels that rise backwards ride up kerbs and steps more easily.")
 		check(cp, "Set travel angle from bump height", "smarter_suspension_auto_angle")
-		slider(cp, "Design bump height", "smarter_suspension_bump_height", 0, 40, 1)
-		slider(cp, "Wheel radius (0 = auto)", "smarter_suspension_radius", 0, 200, 1)
-		slider(cp, "Ride height offset", "smarter_suspension_ride_offset", -20, 20, 1)
-		note(cp, "Raise (+) or lower (-) the hull from where you built it.")
-		slider(cp, "Arm length", "smarter_suspension_arm_length", 100, 3000, 0)
-		note(cp, "Length of the two invisible locating arms. Longer = straighter travel. 1000 is tested.")
-		slider(cp, "Spring length", "smarter_suspension_spring_length", 20, 400, 0)
+		rideSlider(cp, "Design bump height", "bump_height", 0, 40, 1)
+		rideSlider(cp, "Wheel radius (0 = auto)", "radius", 0, 200, 1)
+		rideSlider(cp, "Ride height offset", "ride_offset", -20, 20, 1)
+		rideSlider(cp, "Arm length", "arm_length", 100, 3000, 0)
+		note(cp, "The two invisible ropes that hold each wheel in place. 1000 is tested.")
+		rideSlider(cp, "Spring length", "spring_length", 20, 400, 0)
 		check(cp, "Flip front direction", "smarter_suspension_flip_front")
 		check(cp, "Swap forward/side axes (if the yellow arrow points sideways)", "smarter_suspension_swap_axes")
+		note(cp, "Use these two only if the arrow on the baseplate points the wrong way.")
 		check(cp, "No-collide wheels with baseplate", "smarter_suspension_nocollide")
+		note(cp, "Keeps wheels from snagging on the hull. Leave it on unless wheels must touch the hull.")
 
 		section(cp, "03", "Travel limits (+1 rope each)")
-		slider(cp, "Bump stop: max up travel (0 = off)", "smarter_suspension_up_limit", 0, 100, 1)
+		rideSlider(cp, "Bump stop: max up travel (0 = off)", "up_limit", 0, 100, 1)
 		check(cp, "Cap up travel at the baseplate's mass centre", "smarter_suspension_cap_com")
-		slider(cp, "Droop: max down travel (0 = off)", "smarter_suspension_droop_limit", 0, 100, 1)
+		note(cp, "Stops wheels rising past the hull's centre of mass, so it cannot sit on its belly.")
+		rideSlider(cp, "Droop: max down travel (0 = off)", "droop_limit", 0, 100, 1)
+		note(cp, "Limits only stop the extremes; they do not change how the ride feels in between.")
 
 		section(cp, "04", "Manual overrides (all wheels)")
-		slider(cp, "Spring constant (0 = auto)", "smarter_suspension_override_constant", 0, 200000, 0)
-		slider(cp, "Damping (0 = auto)", "smarter_suspension_override_damping", 0, 30000, 0)
-		slider(cp, "Preload (-1 = auto)", "smarter_suspension_override_preload", -1, 50, 1)
+		note(cp, "Leave these on auto unless you know the exact numbers you want.")
+		rideSlider(cp, "Spring constant (0 = auto)", "override_constant", 0, 200000, 0)
+		rideSlider(cp, "Damping (0 = auto)", "override_damping", 0, 30000, 0)
+		rideSlider(cp, "Preload (-1 = auto)", "override_preload", -1, 50, 1)
 
 		section(cp, "05", "Display")
 		check(cp, "Aim at a wheel to read its numbers", "smarter_suspension_show_labels")
@@ -323,6 +376,7 @@ if CLIENT then
 		check(cp, "Ghost wheels at the travel limits", "smarter_suspension_show_ghosts")
 		check(cp, "Interface sounds", "smarter_suspension_sounds")
 		check(cp, "Half-Life style crosshair while this tool is out", "smarter_suspension_crosshair")
+		if fx() then check(cp, "Still pictures instead of the moving preview", "smarter_suspension_reduce_motion") end
 		if fx() then slider(cp, "HUD size", "smarter_suspension_ui_scale", 0.7, 1.6, 2) end
 	end
 end

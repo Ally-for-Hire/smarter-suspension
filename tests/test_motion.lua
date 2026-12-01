@@ -1,0 +1,93 @@
+-- Checks for lua/smarter_suspension/motion.lua (run: luajit tests/test_motion.lua from the repo root).
+local Mo = dofile("lua/smarter_suspension/motion.lua")
+local Ma = dofile("lua/smarter_suspension/math.lua")
+
+local fails, checks = 0, 0
+local function ok(cond, msg)
+	checks = checks + 1
+	if not cond then fails = fails + 1 print("FAIL " .. msg) end
+end
+local function near(a, b, tol, msg) ok(math.abs(a - b) <= tol, ("%s: %g vs %g"):format(msg, a, b)) end
+
+local function tank(f, zeta, h)
+	local cfg = { frequency = f, damping_ratio = zeta, mode = 1, bias = 0, override_constant = 0, override_damping = 0 }
+	local v = Mo.example(Ma.plan, cfg)
+	v.h = h or v.h
+	return v
+end
+
+-- 1. Steady lean on a symmetric tank matches the closed form m a h / (sum k y^2 - m g h).
+do
+	local v = tank(1.5, 0.7, 10)
+	local a = Mo.HARD * Mo.G
+	local z, th, ph = Mo.static(v, 0, a)
+	local ky2 = 0
+	for _, s in ipairs(v.stations) do ky2 = ky2 + s.k * s.y * s.y end
+	local want = v.mass * a * v.h / (ky2 - v.mass * Mo.G * v.h)
+	near(math.abs(ph), want, 1e-9, "closed-form lean")
+	near(z, 0, 1e-6, "no heave in a symmetric turn")
+	near(th, 0, 1e-9, "no pitch in a symmetric turn")
+	ok(ph < 0, "turning left leans the right side down")
+	local _, th2 = Mo.static(v, a, 0)
+	ok(th2 < 0, "braking dips the nose")
+end
+
+-- 2. A centre of mass level with the wheel centres does not lean at all.
+do
+	local _, _, ph = Mo.static(tank(1.5, 0.7, 0), 0, 300)
+	near(ph, 0, 1e-12, "h = 0 gives no lean")
+end
+
+-- 3. Stiffer springs lean less; a very soft, tall hull tips over (static solve reports it).
+do
+	local soft, firm = Mo.metrics(tank(1.0, 0.7)), Mo.metrics(tank(2.5, 0.7))
+	ok(firm.lean < soft.lean, "firmer leans less")
+	ok(firm.dive < soft.dive, "firmer dives less")
+	local wobbly = tank(0.3, 0.7, 400)
+	local mt = Mo.metrics(wobbly)
+	ok(mt.tips or mt.lean > 20, "very soft and tall tips over or leans hugely")
+	local limp = Mo.example(Ma.plan, { frequency = 1.5, damping_ratio = 0.7, mode = 1, bias = 0, override_constant = 50, override_damping = 0 })
+	ok(Mo.static(limp, 0, 300) == nil and Mo.metrics(limp).tips, "springs weaker than the tipping term report a tip-over")
+	local fr = Mo.scene(limp, "turn")
+	ok(math.abs(fr[#fr].ph) <= 0.5 + 1e-9, "a tipping hull stays bounded")
+end
+
+-- 4. More damping never adds bounces and settles no slower; the bump scene returns to rest.
+do
+	local lo, mid, hi = Mo.metrics(tank(1.5, 0.2)), Mo.metrics(tank(1.5, 0.5)), Mo.metrics(tank(1.5, 0.9))
+	ok(lo.bounces >= mid.bounces and mid.bounces >= hi.bounces, ("bounces fall with damping: %d %d %d"):format(lo.bounces, mid.bounces, hi.bounces))
+	ok(lo.settle >= hi.settle, ("settle time falls with damping: %.2f %.2f"):format(lo.settle, hi.settle))
+	ok(lo.bounces >= 2, "zeta 0.2 bounces at least twice")
+	local fr = Mo.scene(tank(1.5, 0.7), "bump", { bump = 12 })
+	local last = fr[#fr]
+	ok(math.abs(last.z) < 0.6 and math.abs(last.th) < 0.005, "bump scene ends near rest")
+	local pk = 0
+	for _, f in ipairs(fr) do pk = math.max(pk, math.abs(f.z)) end
+	ok(pk > 1 and pk < 12 * 1.6, ("bump heave is visible but bounded: %.2f"):format(pk))
+	ok(#fr == math.floor(fr.dur * Mo.FPS + 0.5) + 1, "frame count matches duration")
+end
+
+-- 5. Turn and brake scenes reach the static answer while held, and recover after release.
+do
+	local v = tank(2.0, 0.7)
+	local _, th, ph = Mo.static(v, 0, Mo.HARD * Mo.G)
+	local fr = Mo.scene(v, "turn")
+	local held = fr[math.floor(1.9 * Mo.FPS)]
+	near(held.ph, ph, math.abs(ph) * 0.08, "turn scene settles to the static lean")
+	ok(math.abs(fr[#fr].ph) < math.abs(ph) * 0.15, "lean recovers after the turn")
+	local _, thb = Mo.static(v, Mo.HARD * Mo.G, 0)
+	local frb = Mo.scene(v, "brake")
+	near(frb[math.floor(1.9 * Mo.FPS)].th, thb, math.abs(thb) * 0.08, "brake scene settles to the static dive")
+	ok(th == 0 or math.abs(th) < 1e-9, "turn has no pitch")
+end
+
+-- 6. The example tank uses the planner and the damper cap.
+do
+	local v = tank(3.0, 1.2)
+	for _, s in ipairs(v.stations) do ok(s.c <= 0.62 * 100 * 66 + 1e-6, "example damping is capped") end
+	local w = Mo.words({ freq = 1.5, lean = 2, dive = 0.5, bounces = 1 })
+	ok(w.freq == "MEDIUM" and w.lean == "SOME LEAN" and w.dive == "FLAT" and w.bounce == "ONE BOUNCE", "words")
+end
+
+print(("%d checks, %d failures"):format(checks, fails))
+if fails > 0 then os.exit(1) end

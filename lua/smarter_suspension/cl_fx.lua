@@ -7,8 +7,8 @@ local FX = {}
 SmarterSuspensionFX = FX
 
 local RealTime, FrameTime, ScrW, ScrH = RealTime, FrameTime, ScrW, ScrH
-local mclamp, mmin, mmax, mfloor, msin, mcos, mexp, msqrt, mabs =
-	math.Clamp, math.min, math.max, math.floor, math.sin, math.cos, math.exp, math.sqrt, math.abs
+local mclamp, mmin, mmax, mfloor, msin, mcos, msqrt, mabs =
+	math.Clamp, math.min, math.max, math.floor, math.sin, math.cos, math.sqrt, math.abs
 local TAU = math.pi * 2
 
 -- Palette: HL2 HUD amber, caution red, physcannon blue ---------------------------------------
@@ -73,8 +73,8 @@ local function buildFonts()
 		for k, v in pairs(extra or {}) do d[k] = v end
 		surface.CreateFont(name, d)
 	end
-	mk("SSHL_Label", 13, 700)
-	mk("SSHL_LabelSm", 11, 700)
+	mk("SSHL_Label", 14, 700)
+	mk("SSHL_LabelSm", 13, 700) -- smallest HUD text: 13 px at 1080p, scaled by HUD size
 	mk("SSHL_Text", 15, 600)
 	mk("SSHL_Key", 13, 800)
 	mk("SSHL_Slot", 20, 700)
@@ -642,7 +642,7 @@ function FX.DrawLabels(view)
 		ca(AMBER, 230), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 	for i, r in ipairs(rows) do
 		local ry = y + S(24) + (i - 1) * S(15)
-		draw.SimpleText(r[1], "SSHL_LabelSm", x + S(10), ry, ca(AMBER, 150), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		draw.SimpleText(r[1], "SSHL_LabelSm", x + S(10), ry, ca(AMBER, 210), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		draw.SimpleText(r[2], "SSHL_Label", x + w - S(10), ry, AMBER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 	end
 	surface.SetAlphaMultiplier(1)
@@ -861,89 +861,327 @@ end
 -- The spawn menu can be translucent, so menu boxes are solid: translucent black turns grey over it and the amber text washes out.
 local MENU_BG, MENU_DIM = Color(10, 8, 4, 255), Color(78, 64, 20, 255)
 local MENU_TXT = Color(255, 236, 160, 255) -- labels and notes: brighter than the amber used for values
+local MENU_ON = Color(40, 32, 8, 255) -- a lit row
+-- Every text/background pair the menu draws, for the contrast check in tests/test_fx_smoke.lua.
+FX.TEXT_PAIRS = { { MENU_TXT, MENU_BG }, { AMBER, MENU_BG }, { AMBER, MENU_ON }, { MENU_TXT, MENU_ON }, { MENU_BG, AMBER },
+	{ WHITE, MENU_BG }, { RED, MENU_BG } }
 
--- Spawn menu: a live demo of the suspension you are tuning --------------------------------------
--- Side view of one wheel on the current sliders: the bounce uses the real frequency and damping
--- ratio, the rail leans back by the travel angle, and the trace on the right is the step response.
-local function paintPreview(_, w, h)
+-- Spawn menu: how the suspension will actually move ---------------------------------------------------
+-- A looping animation of the selected vehicle (or an example tank before anything is selected) on the current
+-- settings, from motion.lua: over a bump (side view), through a hard turn (rear view) and under a hard stop
+-- (side view). Underneath, the four things that matter in plain words. Vertical motion is enlarged by a fixed,
+-- labelled factor per scene so settings stay comparable. Click a tab to hold that scene; click it again to cycle.
+local SSMath = include("smarter_suspension/math.lua")
+local Motion = include("smarter_suspension/motion.lua")
+if CreateClientConVar then
+	CreateClientConVar("smarter_suspension_reduce_motion", "0", true, false, "Show the menu motion preview as still pictures", 0, 1)
+end
+
+local SCENES = {
+	{ kind = "bump", tab = "BUMP", idle = "DRIVING OVER A BUMP", exag = 2 },
+	{ kind = "turn", tab = "TURN", idle = "DRIVING STRAIGHT", active = "HARD LEFT TURN", exag = 5 },
+	{ kind = "brake", tab = "BRAKE", idle = "ROLLING", active = "HARD STOP", exag = 5 },
+}
+FX.motion = { scene = 1, pinned = false, t0 = 0 }
+local TAB_H, ANIM_H, ROW_H, FOOT_H = 32, 150, 26, 26
+FX.PREVIEW_H = TAB_H + 6 + ANIM_H + 8 + 4 * ROW_H + FOOT_H
+
+-- The selected vehicle in the model's frame: x forward, y right, from the sprung centre of mass.
+local function vehicleFromView(v)
+	local veh = { mass = v.mass or 1000, stations = {} }
+	local hsum, rsum = 0, 0
+	for i, s in ipairs(v.stations) do
+		local d = s.cL - v.comL
+		veh.stations[i] = { x = d:Dot(v.fwd), y = d:Dot(v.right), k = s.k, c = s.c, m = s.m }
+		hsum, rsum = hsum - d:Dot(v.up), rsum + (s.r or 20)
+	end
+	veh.h = mmax(0, hsum / #v.stations)
+	veh.radius = mmax(4, rsum / #v.stations)
+	return veh
+end
+
+local function exampleKey()
+	return ("%g|%g|%g|%g|%g|%g"):format(cvNum("frequency", 1.5), cvNum("damping_ratio", 0.7), cvNum("equal_stiffness", 0),
+		cvNum("bias", 0), cvNum("override_constant", 0), cvNum("override_damping", 0))
+end
+
+-- One wheel per column for each view: the near (right) side for the side view, the rearmost for the rear view.
+local function columns(veh, axis, pick)
+	local best = {}
+	for i, s in ipairs(veh.stations) do
+		local key = mfloor(s[axis] / 4 + 0.5)
+		if not best[key] or pick(s, veh.stations[best[key]]) then best[key] = i end
+	end
+	local out = {}
+	for _, i in pairs(best) do out[#out + 1] = i end
+	table.sort(out, function(a, b) return veh.stations[a][axis] < veh.stations[b][axis] end)
+	return out
+end
+
+local cache = {}
+local function motionData()
+	local v = FX.view
+	local real = (v and v.stations and #v.stations >= 2 and v.comL ~= nil and v.fwd ~= nil) and true or false
+	local bump = mclamp(cvNum("bump_height", 12), 4, 40)
+	local key = (real and tostring(v) or exampleKey()) .. "|" .. bump
 	local now = RealTime()
+	if key == cache.key or (cache.key and now - cache.at < 0.12) then return cache end -- rebuild at most ~8 times a second
+	local veh = real and vehicleFromView(v) or Motion.example(SSMath.plan, {
+		frequency = mclamp(cvNum("frequency", 1.5), 0.1, 10), damping_ratio = cvNum("damping_ratio", 0.7),
+		mode = cvNum("equal_stiffness", 0) ~= 0 and SSMath.MODE_STIFFNESS or SSMath.MODE_FREQUENCY, bias = cvNum("bias", 0),
+		override_constant = cvNum("override_constant", 0), override_damping = cvNum("override_damping", 0) })
+	local c = { key = key, at = now, veh = veh, real = real, bump = bump, frames = {}, peak = {} }
+	c.metrics = Motion.metrics(veh, { bump = bump })
+	c.words = Motion.words(c.metrics)
+	local _, _, x0, x1, y0, y1 = Motion.inertia(veh)
+	c.x0, c.x1, c.y0, c.y1, c.r = x0, x1, y0, y1, veh.radius or 20
+	c.side = columns(veh, "x", function(a, b) return a.y > b.y end)
+	c.rear = columns(veh, "y", function(a, b) return a.x < b.x end)
+	for i, sc in ipairs(SCENES) do
+		local F = Motion.scene(veh, sc.kind, { bump = bump })
+		c.bumpLen = c.bumpLen or F.bumpLen
+		local dist, best, bestV = 0, 1, -1
+		for fi, fr in ipairs(F) do
+			-- distance travelled (wheel spin, road scroll); braking slows the scroll
+			dist = dist + F.speed / Motion.FPS * (sc.kind == "brake" and (1 - 0.9 * fr.a) or 1)
+			fr.dist = dist
+			if sc.kind == "bump" then fr.bx = x1 - (F.speed * fr.t - F.lead) end
+			local reach = mabs(fr.z) + mabs(fr.th) * (x1 - x0) / 2 + mabs(fr.ph) * (y1 - y0) / 2
+			if reach > bestV then best, bestV = fi, reach end
+		end
+		c.frames[i] = F
+		c.peak[i] = sc.kind == "bump" and best or mmin(#F, mfloor(1.9 * Motion.FPS))
+	end
+	cache = c
+	return c
+end
+FX.MotionData = motionData -- for the headless test
+
+-- Drawing helpers (no allocation) --------------------------------------------------------------------
+local function mix(a, b, t, alpha)
+	t = mclamp(t, 0, 1)
+	local o = ca(a, alpha or 255)
+	o.r, o.g, o.b = a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t
+	return o
+end
+
+local function ringLine(x, y, r, seg)
+	local px, py = x + r, y
+	for i = 1, seg do
+		local a = i / seg * TAU
+		local nx, ny = x + mcos(a) * r, y + msin(a) * r
+		surface.DrawLine(px, py, nx, ny)
+		px, py = nx, ny
+	end
+end
+
+-- A coil spring from (ax, ay) to (bx, by): it visibly bunches up as it compresses.
+local function coil(ax, ay, bx, by, wd, turns)
+	local dx, dy = bx - ax, by - ay
+	local len = msqrt(dx * dx + dy * dy)
+	if len < 1 then return end
+	local nx, ny = -dy / len * wd, dx / len * wd
+	local px, py = ax, ay
+	for i = 1, turns * 2 do
+		local u = i / (turns * 2)
+		local side = i < turns * 2 and ((i % 2 == 0) and 1 or -1) or 0
+		local x, y = ax + dx * u + nx * side, ay + dy * u + ny * side
+		surface.DrawLine(px, py, x, y)
+		surface.DrawLine(px + 1, py, x + 1, y)
+		px, py = x, y
+	end
+end
+
+local POLY = { { x = 0, y = 0 }, { x = 0, y = 0 }, { x = 0, y = 0 }, { x = 0, y = 0 } }
+-- The hull: bottom edge from (ax, ay) to (bx, by), hh pixels tall.
+local function hullShape(ax, ay, bx, by, hh, fillA, lineA)
+	POLY[1].x, POLY[1].y = ax, ay - hh
+	POLY[2].x, POLY[2].y = bx, by - hh
+	POLY[3].x, POLY[3].y = bx, by
+	POLY[4].x, POLY[4].y = ax, ay
+	if fillA > 0 then
+		draw.NoTexture()
+		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, fillA)
+		surface.DrawPoly(POLY)
+	end
+	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, lineA)
+	for i = 1, 4 do
+		local p, q = POLY[i], POLY[i % 4 + 1]
+		surface.DrawLine(p.x, p.y, q.x, q.y)
+	end
+end
+
+local function springCol(comp, E, restUnits)
+	-- squashed springs heat from amber to red (their coils also bunch up, so colour is never the only cue)
+	local t = comp * E / restUnits * 1.6
+	local o = mix(AMBER, RED, t)
+	surface.SetDrawColor(o.r, o.g, o.b, 255)
+end
+
+-- two arrowheads pointing along sgn (-1 = left)
+local function chevron(x, y, sz, sgn, a)
+	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, a)
+	for k = 0, 1 do
+		local ox = x + k * sz * 0.9 * sgn
+		surface.DrawLine(ox, y, ox - sz * 0.6 * sgn, y - sz * 0.6)
+		surface.DrawLine(ox, y, ox - sz * 0.6 * sgn, y + sz * 0.6)
+		surface.DrawLine(ox + 1, y, ox + 1 - sz * 0.6 * sgn, y - sz * 0.6)
+		surface.DrawLine(ox + 1, y, ox + 1 - sz * 0.6 * sgn, y + sz * 0.6)
+	end
+end
+
+-- Side view (front to the right): road, hull, near-side springs and wheels.
+local function drawSide(c, fr, E, X, Y, W, H)
+	local r = c.r
+	local s = mmin(W * 0.8 / ((c.x1 - c.x0) + 2.4 * r), H * 0.6 / (3.5 * r))
+	local cx = X + W / 2 - (c.x0 + c.x1) / 2 * s
+	local gy = Y + H - 16
+	local wcy = gy - r * s
+	local hb = wcy - 1.6 * r * s
+	local k = s * E
+	-- road, with the bump drawn at the same enlargement as the motion
+	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 210)
+	local px, py
+	for i = 0, 48 do
+		local sx = X + 4 + (W - 8) * i / 48
+		local u = fr.bx and Motion.bumpAt((sx - cx) / s - fr.bx, c.bump, c.bumpLen) or 0
+		local sy = gy - u * k
+		if px then surface.DrawLine(px, py, sx, sy) surface.DrawLine(px, py + 1, sx, sy + 1) end
+		px, py = sx, sy
+	end
+	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 70)
+	local off = (fr.dist * s) % 16
+	for hx = X + 12 - off, X + W - 6, 16 do surface.DrawLine(hx, gy + 4, hx - 5, gy + 10) end
+	-- hull: dim ghost at rest, live hull on top
+	local hh = 0.9 * r * s
+	local ax, bx = c.x0 - 0.7 * r, c.x1 + 0.7 * r
+	hullShape(cx + ax * s, hb, cx + bx * s, hb, hh, 0, 50)
+	hullShape(cx + ax * s, hb - (fr.z + ax * fr.th) * k, cx + bx * s, hb - (fr.z + bx * fr.th) * k, hh, 50, 240)
+	local spin = fr.dist / r
+	for _, i in ipairs(c.side) do
+		local st = c.veh.stations[i]
+		local sx = cx + st.x * s
+		local wy = wcy - fr.u[i] * k
+		local top = hb - (fr.z + st.x * fr.th + st.y * fr.ph) * k
+		springCol(fr.comp[i], E, 1.6 * r)
+		coil(sx, top, sx, wy, mmax(3, r * s * 0.3), 6)
+		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 255)
+		ringLine(sx, wy, r * s, 28)
+		ringLine(sx, wy, r * s - 1, 28)
+		for q = 0, 2 do
+			local a = -spin + q * 2.094
+			surface.DrawLine(sx, wy, sx + mcos(a) * r * s * 0.8, wy + msin(a) * r * s * 0.8)
+		end
+		surface.SetDrawColor(BLUE.r, BLUE.g, BLUE.b, 255)
+		ringLine(sx, wy, mmax(2, r * s * 0.18), 10)
+	end
+end
+
+-- Rear view (right side on the right): hull, springs and tyres seen from behind.
+local function drawRear(c, fr, E, X, Y, W, H)
+	local r = c.r
+	local s = mmin(W * 0.7 / ((c.y1 - c.y0) + 1.6 * r), H * 0.6 / (3.5 * r))
+	local cx = X + W / 2 - (c.y0 + c.y1) / 2 * s
+	local gy = Y + H - 16
+	local wcy = gy - r * s
+	local hb = wcy - 1.6 * r * s
+	local k = s * E
+	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 210)
+	surface.DrawRect(X + 4, gy, W - 8, 2)
+	local hh = 0.9 * r * s
+	local ay, by = c.y0 - 0.5 * r, c.y1 + 0.5 * r
+	hullShape(cx + ay * s, hb, cx + by * s, hb, hh, 0, 50)
+	hullShape(cx + ay * s, hb - (fr.z + ay * fr.ph) * k, cx + by * s, hb - (fr.z + by * fr.ph) * k, hh, 50, 240)
+	local tw = mmax(6, 0.6 * r * s)
+	for _, i in ipairs(c.rear) do
+		local st = c.veh.stations[i]
+		local sx = cx + st.y * s
+		local top = hb - (fr.z + st.x * fr.th + st.y * fr.ph) * k
+		springCol(fr.comp[i], E, 1.6 * r)
+		coil(sx, top, sx, wcy, mmax(3, r * s * 0.3), 6)
+		draw.RoundedBox(4, sx - tw / 2, wcy - r * s, tw, 2 * r * s, MENU_BG)
+		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 255)
+		surface.DrawOutlinedRect(sx - tw / 2, wcy - r * s, tw, 2 * r * s, 2)
+		-- tread lines roll past
+		local step = mmax(4, r * s * 0.4)
+		local off = (fr.dist * s) % step
+		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 110)
+		for ty = wcy - r * s + off, wcy + r * s - 2, step do surface.DrawRect(sx - tw / 2 + 3, ty, tw - 6, 1) end
+	end
+	-- turning left: chevrons point the way the hull is going, its weight swings to the right
+	if fr.a > 0.02 then chevron(X + 14, Y + 40, 10, -1, 255 * fr.a) end
+end
+
+local function paintPreview(self, w, h)
+	local now = RealTime()
+	local ms = FX.motion
 	draw.RoundedBox(6, 0, 0, w, h, MENU_BG)
 	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 90)
 	surface.DrawOutlinedRect(0, 0, w, h, 1)
-	local f = mclamp(cvNum("frequency", 1.5), 0.3, 6)
-	local z = mclamp(cvNum("damping_ratio", 0.7), 0.05, 1.5)
-	local ang = math.rad(mclamp(cvNum("travel_angle", 0), 0, 45))
-	local bump = mclamp(cvNum("bump_height", 12), 4, 40) * 0.9
-	local period = 3.2
-	local t = now % period
-	local wn = TAU * f
-	local function stepAt(tt)
-		if z < 1 then
-			local wd = wn * msqrt(1 - z * z)
-			return 1 - mexp(-z * wn * tt) * (mcos(wd * tt) + z / msqrt(1 - z * z) * msin(wd * tt))
+	local c = motionData()
+	local still = cvNum("reduce_motion", 0) ~= 0
+	local F = c.frames[ms.scene]
+	local t = now - ms.t0
+	if not still and t > F.dur + 0.6 then
+		if not ms.pinned then ms.scene = ms.scene % #SCENES + 1 end
+		ms.t0, t = now, 0
+		F = c.frames[ms.scene]
+	end
+	local sc = SCENES[ms.scene]
+	local fr = F[still and c.peak[ms.scene] or mmin(#F, mfloor(t * Motion.FPS) + 1)]
+
+	-- scene tabs, HEV weapon-slot style
+	local tw = (w - 12) / #SCENES
+	for i, s2 in ipairs(SCENES) do
+		local tx, act = 6 + (i - 1) * tw, i == ms.scene
+		draw.RoundedBox(4, tx + 2, 5, tw - 4, TAB_H - 6, act and AMBER or MENU_BG)
+		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, act and 255 or 120)
+		surface.DrawOutlinedRect(tx + 2, 5, tw - 4, TAB_H - 6, 1)
+		draw.SimpleText(s2.tab, "SSHL_MenuSub", tx + tw / 2, 5 + (TAB_H - 6) / 2, act and MENU_BG or MENU_TXT, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		if act and (ms.pinned or still) then -- held: a pause mark
+			surface.SetDrawColor(MENU_BG.r, MENU_BG.g, MENU_BG.b, 255)
+			surface.DrawRect(tx + tw - 20, 11, 3, TAB_H - 18)
+			surface.DrawRect(tx + tw - 14, 11, 3, TAB_H - 18)
 		end
-		return 1 - mexp(-wn * tt) * (1 + wn * tt)
 	end
-	-- The wheel is kicked up by `bump` and settles back: displacement = bump * (1 - step).
-	local d = bump * (1 - stepAt(t))
-	local gx, gy, gw = 14, h - 26, w * 0.58
-	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 80)
-	surface.DrawRect(gx, gy, gw - 14, 1)
-	local cx = gx + (gw - 14) / 2
-	local hullY = gy - 74
-	draw.RoundedBox(3, cx - 52, hullY - 12, 104, 14, ca(AMBER, 55))
-	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 200)
-	surface.DrawOutlinedRect(cx - 52, hullY - 12, 104, 14, 1)
-	local tx, ty = -msin(ang), -mcos(ang) -- screen direction of "wheel rises" (up and back)
-	local restX, restY = cx, gy - 18
-	local wx, wy = restX + tx * d, restY + ty * d
-	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 120)
-	surface.DrawLine(restX - tx * 10, restY - ty * 10, restX + tx * bump * 1.3, restY + ty * bump * 1.3)
-	-- coil and damper from the hull bracket down to the wheel
-	local ax, ay = restX + tx * 44, restY + ty * 44
-	local turns, px, py = 7, ax, ay
-	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 255)
-	for i = 1, turns * 2 do
-		local u = i / (turns * 2)
-		local sx = ax + (wx - ax) * u + ((i % 2 == 0) and 5 or -5) * (i < turns * 2 and 1 or 0)
-		local sy = ay + (wy - ay) * u
-		surface.DrawLine(px, py, sx, sy)
-		px, py = sx, sy
+
+	-- the animation
+	local X, Y, W, H = 6, TAB_H + 4, w - 12, ANIM_H
+	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 50)
+	surface.DrawOutlinedRect(X, Y, W, H, 1)
+	if sc.kind == "turn" then drawRear(c, fr, sc.exag, X, Y, W, H) else drawSide(c, fr, sc.exag, X, Y, W, H) end
+	local live = sc.active and fr.a > 0.05
+	draw.SimpleText(live and sc.active or sc.idle, "SSHL_MenuNote", X + 8, Y + 6, live and AMBER or MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+	draw.SimpleText(("MOTION x%d"):format(sc.exag), "SSHL_MenuNote", X + W - 8, Y + 6, MENU_TXT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+	if not still then
+		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 160)
+		surface.DrawRect(X + 1, Y + H - 3, (W - 2) * mclamp(t / F.dur, 0, 1), 2)
 	end
-	local mx, my = ax + (wx - ax) * 0.5 + 12, ay + (wy - ay) * 0.5
-	surface.SetDrawColor(WHITE.r, WHITE.g, WHITE.b, 200)
-	surface.DrawLine(ax + 12, ay, mx, my)
-	surface.DrawLine(mx, my, wx + 12, wy)
-	-- wheel
-	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 255)
-	local px2, py2 = wx + 17, wy
-	for i = 1, 20 do
-		local a = i / 20 * TAU
-		local nx, ny = wx + mcos(a) * 17, wy + msin(a) * 17
-		surface.DrawLine(px2, py2, nx, ny)
-		px2, py2 = nx, ny
+
+	-- the readout: what you will feel, in words, lit for the scene that shows it
+	local m, wd = c.metrics, c.words
+	local tips = m.tips
+	local rows = {
+		{ "SPRINGS", ("%.1f Hz"):format(m.freq), wd.freq, true },
+		{ "SETTLES", ("%.1f s"):format(m.settle), wd.bounce, sc.kind == "bump" },
+		{ "LEAN", tips and "--" or ("%.1f\194\176"):format(m.lean), wd.lean, sc.kind == "turn" },
+		{ "DIVE", tips and "--" or ("%.1f\194\176"):format(m.dive), wd.dive, sc.kind == "brake" },
+	}
+	local ry = Y + H + 6
+	for _, row in ipairs(rows) do
+		local on = row[4]
+		draw.RoundedBox(4, 6, ry, w - 12, ROW_H - 3, on and MENU_ON or MENU_BG)
+		if on then surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 255) surface.DrawRect(6, ry + 4, 3, ROW_H - 11) end
+		local cy = ry + (ROW_H - 3) / 2
+		local bad = row[3] == "TIPS OVER"
+		draw.SimpleText(row[1], "SSHL_MenuSub", 16, cy, MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		draw.SimpleText(row[2], "SSHL_MenuSub", 112, cy, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) -- own column: never touches the word
+		draw.SimpleText(row[3], "SSHL_MenuSub", w - 14, cy, bad and RED or AMBER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+		ry = ry + ROW_H
 	end
-	local spin = now * 5
-	for k = 0, 2 do
-		surface.DrawLine(wx, wy, wx + mcos(spin + k * 2.09) * 14, wy + msin(spin + k * 2.09) * 14)
-	end
-	-- step response trace
-	local tx0, tw, ty0, th = w * 0.62, w * 0.34, 14, h - 30
-	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 60)
-	surface.DrawRect(tx0, ty0 + th * 0.5, tw, 1)
-	local lx, ly
-	for i = 0, 60 do
-		local y = ty0 + th * 0.5 - (stepAt(i / 60 * period) - 1) * th * 0.28 - th * 0.22
-		local x = tx0 + i / 60 * tw
-		if lx then
-			surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 220)
-			surface.DrawLine(lx, ly, x, y)
-		end
-		lx, ly = x, y
-	end
-	surface.SetDrawColor(WHITE.r, WHITE.g, WHITE.b, 180)
-	surface.DrawRect(tx0 + (t / period) * tw, ty0, 1, th)
-	draw.SimpleText("STEP RESPONSE", "SSHL_MenuSub", tx0, h - 14, ca(AMBER, 235), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	local foot = c.real and ("YOUR VEHICLE: %d WHEELS, %d KG"):format(#c.veh.stations, c.veh.mass)
+		or "EXAMPLE TANK. SELECT WHEELS TO SEE YOURS"
+	draw.SimpleText(foot, "SSHL_MenuNote", w / 2, h - FOOT_H / 2 - 2, MENU_TXT, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 end
 
 function FX.Header(cp)
@@ -957,9 +1195,20 @@ function FX.Header(cp)
 	end
 	cp:AddItem(head)
 	local prev = vgui.Create("DPanel")
-	prev:SetTall(132)
+	prev:SetTall(FX.PREVIEW_H)
+	prev:SetCursor("hand")
 	prev.Paint = paintPreview
+	function prev:OnMousePressed(code)
+		if code ~= MOUSE_LEFT then return end
+		local x, y = self:CursorPos()
+		if y > TAB_H + 2 then return end
+		local i = mclamp(mfloor((x - 6) / ((self:GetWide() - 12) / #SCENES)) + 1, 1, #SCENES)
+		local ms = FX.motion
+		if ms.pinned and ms.scene == i then ms.pinned = false else ms.pinned, ms.scene, ms.t0 = true, i, RealTime() end
+		snd("common/wpn_moveselect", 100, 0.3)
+	end
 	cp:AddItem(prev)
+	FX.previewPanel = prev
 end
 
 function FX.Section(cp, tag, title)
@@ -1046,10 +1295,11 @@ function FX.Check(cp, label, cvar)
 	return p
 end
 
-function FX.Slider(cp, label, cvar, lo, hi, dec)
+-- describe(value) -> a short plain sentence of what the value will do, shown live under the label.
+function FX.Slider(cp, label, cvar, lo, hi, dec, describe)
 	local SEGS = 32
 	local p = vgui.Create("DPanel")
-	p:SetTall(50)
+	p:SetTall(describe and 70 or 50)
 	p:SetCursor("hand")
 	p.seg = -1
 	local function get() local cv = GetConVar(cvar) return cv and cv:GetFloat() or lo end
@@ -1084,6 +1334,10 @@ function FX.Slider(cp, label, cvar, lo, hi, dec)
 		local v = get()
 		draw.SimpleText(label, "SSHL_MenuSub", 10, 6, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		draw.SimpleText(("%." .. (dec or 0) .. "f"):format(v), "SSHL_MenuSub", w - 10, 6, AMBER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+		if describe then
+			local text = describe(v)
+			if text then draw.SimpleText(text, "SSHL_MenuNote", 10, 28, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP) end
+		end
 		local frac = hi > lo and mclamp((v - lo) / (hi - lo), 0, 1) or 0
 		local gap = 2
 		local sw = (w - 20 - (SEGS - 1) * gap) / SEGS
