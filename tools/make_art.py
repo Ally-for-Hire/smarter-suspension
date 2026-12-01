@@ -587,7 +587,7 @@ def main():
     steps(a.fonts, os.path.join(img, "steps.png"))
     install(a.fonts, os.path.join(img, "install.png"))
     physics(a.fonts, os.path.join(img, "physics.png"))
-    soft, medium, firm, weird = motion_cases((1.0, 0.25), (1.5, 0.7), (2.5, 0.7), "weird")
+    soft, medium, firm, weird = motion_cases((1.5, 0.3), (3.0, 0.45), (4.5, 0.45), "weird")
     banner_gif(a.fonts, os.path.join(img, "banner.gif"), medium)
     preview_gif(a.fonts, os.path.join(img, "motion-preview.gif"), medium)
     compare_gif(a.fonts, os.path.join(img, "compare.gif"), [soft, medium, firm], ["SOFT", "DEFAULT", "FIRM"])

@@ -154,8 +154,8 @@ its value will do as you drag it. Right click any slider to reset it.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Ride** | | |
-| Bounce frequency (Hz) | 1.5 | Lower is softer and floatier, higher is firmer with less lean |
-| Damping ratio | 0.7 | 0.7 settles a bump in about one bounce |
+| Bounce frequency (Hz) | 3.0 | Lower is softer and floatier, higher is firmer with less lean |
+| Damping ratio | 0.45 | 0.45 settles a bump in about one quick bounce |
 | Relative damping | 1.0 | Extra damping of all relative wheel and hull motion |
 | Front stiffness bias | 0 | + stiffens the front and softens the rear; the hull stays level either way |
 | Equal spring constants | off | Off: every wheel bounces at the same rate. On: same constant everywhere |
@@ -178,11 +178,13 @@ its value will do as you drag it. Right click any slider to reset it.
 
 ## Tuning
 
-- **Start with the defaults** (1.5 Hz, 0.7). Most tanks are happy between 1.3 and 2.0 Hz.
+- **Start with the defaults** (3.0 Hz, 0.45). Heavy tanks feel right between 2.5 and 4 Hz. Below about 2 Hz they
+  lean hard in turns: each wheel is held on a straight line with its tilt locked, so the hull leans about the
+  ground, and the wheel radius adds to the lever.
 - **Tune by watching, not by guessing.** Drag a slider and watch the preview and its four words change.
-- **Leans too much in turns or feels like a car:** raise the bounce frequency (try 2.0 Hz).
+- **Leans too much in turns or feels like a car:** raise the bounce frequency (try 3.5 Hz). Big wheels lean more.
 - **Crashes over bumps:** lower the frequency, or add a bump stop.
-- **Rocks back and forth after a bump:** raise the damping ratio toward 0.7.
+- **Rocks back and forth after a bump:** raise the damping ratio toward 0.6 (light wheels may cap it, see below).
 - **"Damper limited" on the HUD:** your wheels are too light for the damping you asked for. VPhysics shakes a
   wheel once its damping passes roughly `0.8 x wheel mass x tickrate`, so the tool caps it at 0.62 of that. Use
   heavier wheels or a lower damping ratio. Manual damping overrides are not capped.

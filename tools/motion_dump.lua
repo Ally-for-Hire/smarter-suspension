@@ -1,6 +1,6 @@
 -- Prints the tool's motion preview data as JSON, so tools/make_art.py draws the README animations from the exact
 -- model the in-game menu uses. Run from the repo root:
---   luajit tools/motion_dump.lua 1.5:0.7 1.0:0.4 weird ...
+--   luajit tools/motion_dump.lua 3:0.45 1.5:0.3 weird ...
 -- "f:z" is the example tank at that bounce frequency and damping ratio; "weird" is a top-heavy build on big wheels
 -- set close together (it tips over in a hard turn).
 local Mo = dofile("lua/smarter_suspension/motion.lua")
@@ -30,7 +30,7 @@ end
 
 local function weird()
 	local xs, ys = { 58, -58, 58, -58 }, { -26, -26, 26, 26 }
-	local p = Ma.plan({ xs = xs, ys = ys, sprungMass = 900, gravity = Mo.G, frequency = 1.5, dampingRatio = 0.7, mode = 1,
+	local p = Ma.plan({ xs = xs, ys = ys, sprungMass = 900, gravity = Mo.G, frequency = 3, dampingRatio = 0.45, mode = 1,
 		bias = 0, travelAngle = 0, rideOffset = 0, overrideConstant = 0, overrideDamping = 0, overridePreload = -1 })
 	local veh = { mass = 900, h = 18, radius = 36, wheelMass = 240, stations = {},
 		hull = { x0 = -74, x1 = 74, y0 = -22, y1 = 22, z0 = -8, z1 = 26 } }
@@ -38,7 +38,7 @@ local function weird()
 		local s = p.stations[i]
 		veh.stations[i] = { x = xs[i], y = ys[i], z = -18, r = 36, k = s.constant, c = s.damping, m = s.mass }
 	end
-	return veh, 1.5, 0.7
+	return veh, 3, 0.45
 end
 
 local cases = {}

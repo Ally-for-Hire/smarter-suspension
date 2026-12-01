@@ -12,18 +12,24 @@ local function near(a, b, tol, msg) ok(math.abs(a - b) <= tol, ("%s: %g vs %g"):
 local function tank(f, zeta, h)
 	local cfg = { frequency = f, damping_ratio = zeta, mode = 1, bias = 0, override_constant = 0, override_damping = 0 }
 	local v = Mo.example(Ma.plan, cfg)
-	v.h = h or v.h
+	if h then -- move the weight: wheel centres sit h below it
+		v.h = h
+		for _, s in ipairs(v.stations) do s.z = -h end
+	end
 	return v
 end
 
--- 1. Steady lean on a symmetric tank matches the closed form m a h / (sum k y^2 - m g h).
+-- 1. Steady lean on a symmetric tank matches the closed form m a H / (sum k y^2 - m g H), where H = h + r is the
+--    weight's height above the ground: the wheels' tilt is locked, so the hull leans about the tyres' contact.
 do
 	local v = tank(1.5, 0.7, 10)
 	local a = Mo.HARD * Mo.G
 	local z, th, ph = Mo.static(v, 0, a)
 	local ky2 = 0
 	for _, s in ipairs(v.stations) do ky2 = ky2 + s.k * s.y * s.y end
-	local want = v.mass * a * v.h / (ky2 - v.mass * Mo.G * v.h)
+	local H = v.h + v.radius
+	near(Mo.arm(v), H, 1e-9, "lever is the weight's height above the ground")
+	local want = v.mass * a * H / (ky2 - v.mass * Mo.G * H)
 	near(math.abs(ph), want, 1e-9, "closed-form lean")
 	near(z, 0, 1e-6, "no heave in a symmetric turn")
 	near(th, 0, 1e-9, "no pitch in a symmetric turn")
@@ -32,10 +38,18 @@ do
 	ok(th2 < 0, "braking dips the nose")
 end
 
--- 2. A centre of mass level with the wheel centres does not lean at all.
+-- 2. A weight down at ground level does not lean at all; bigger wheels (weight higher off the ground) lean more.
 do
-	local _, _, ph = Mo.static(tank(1.5, 0.7, 0), 0, 300)
-	near(ph, 0, 1e-12, "h = 0 gives no lean")
+	local _, _, ph = Mo.static(tank(1.5, 0.7, -20), 0, 300)
+	near(ph, 0, 1e-12, "weight at the ground gives no lean")
+	local small, big = tank(1.5, 0.7), tank(1.5, 0.7)
+	for _, s in ipairs(big.stations) do s.r = 40 end
+	local _, _, p1 = Mo.static(small, 0, 300)
+	local _, _, p2 = Mo.static(big, 0, 300)
+	ok(math.abs(p2) > 1.4 * math.abs(p1), ("bigger wheels lean more: %.4f > %.4f"):format(p2, p1))
+	-- what players felt: a heavy tank at 1.5 Hz leans a lot in a hard turn, at 3 Hz it is flat
+	ok(Mo.words(Mo.metrics(tank(1.5, 0.7))).lean == "LEANS A LOT", "1.5 Hz leans a lot")
+	ok(Mo.words(Mo.metrics(tank(3, 0.45))).lean == "FLAT", "3 Hz is flat")
 end
 
 -- 3. Stiffer springs lean less; a very soft, tall hull tips over (static solve reports it).
@@ -91,9 +105,9 @@ do
 		for i = 1, 4 do v.stations[i] = { x = xs[i], y = ys[i], z = zc, r = r, k = p.stations[i].constant, c = p.stations[i].damping, m = p.stations[i].mass } end
 		return v
 	end
-	-- wheel centres level with the weight: no lean shift, so the push to tip is exactly half track / height = 40 / 30
-	local flat = Mo.tipping(custom(40, 30, 0, 2))
-	near(flat.lat, 40 / 30, 1e-9, "tip push with the weight level with the axles")
+	-- very stiff springs barely lean, so the push to tip approaches half track / height = 40 / 30
+	local flat = Mo.tipping(custom(40, 30, 0, 30))
+	near(flat.lat, 40 / 30, 0.01, "tip push on rigid springs")
 	-- softer springs let the weight lean out, so it tips sooner; stiffer ones approach the rigid value
 	local soft, stiff = Mo.tipping(custom(40, 30, -15, 0.8)), Mo.tipping(custom(40, 30, -15, 4))
 	ok(soft.lat < stiff.lat and stiff.lat < 40 / 45 + 1e-9, ("softer tips sooner: %.3f < %.3f"):format(soft.lat, stiff.lat))
@@ -121,7 +135,7 @@ end
 do
 	local v = tank(3.0, 1.2)
 	for _, s in ipairs(v.stations) do ok(s.c <= 0.62 * 100 * 66 + 1e-6, "example damping is capped") end
-	local w = Mo.words({ freq = 1.5, lean = 2, dive = 0.5, bounces = 1 })
+	local w = Mo.words({ freq = 3, lean = 1, dive = 0.5, bounces = 1 })
 	ok(w.freq == "MEDIUM" and w.lean == "SOME LEAN" and w.dive == "FLAT" and w.bounce == "ONE BOUNCE", "words")
 end
 

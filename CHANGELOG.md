@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0
+
+- The lean and dive figures were about three times too small. Each wheel travels on a straight line with its tilt
+  locked to the hull, so the hull leans about the tyres' grip on the ground, not about the axles: the lever is the
+  weight's full height above the ground, wheel radius included. LEAN, DIVE, the turn and brake scenes and the
+  tip-over check all use it now. Big wheels lean more.
+- New defaults from tanks tuned by feel: 3.0 Hz bounce frequency, 0.45 damping ratio (was 1.5 Hz, 0.7). Heavy tanks
+  lean hard below about 2 Hz. Saved settings are kept; right click a slider to take the new default.
+- The frequency slider goes up to 6 Hz (was 4), and its words, SPRINGS and the LEAN and DIVE grades are recalibrated:
+  FLAT under 0.75 degrees, SOME up to 1.5, then A LOT.
+
 ## 1.2.0
 
 - Tip-over check for any wheel layout: the plan works out how hard a sideways or end-over-end push must be to roll

@@ -6,7 +6,7 @@ TOOL.Command = nil
 TOOL.ConfigName = ""
 
 TOOL.ClientConVar = {
-	frequency = "1.5", damping_ratio = "0.7", equal_stiffness = "0", bias = "0", rdamping = "1",
+	frequency = "3", damping_ratio = "0.45", equal_stiffness = "0", bias = "0", rdamping = "1",
 	travel_angle = "0", auto_angle = "0", bump_height = "12", ride_offset = "0",
 	arm_length = "1000", spring_length = "100", radius = "0", flip_front = "0", swap_axes = "0", nocollide = "1",
 	up_limit = "0", cap_com = "0", droop_limit = "0",
@@ -263,11 +263,11 @@ if CLIENT then
 	local function on(name) local cv = GetConVar("smarter_suspension_" .. name) return cv and cv:GetBool() end
 	local SAY = {
 		frequency = function(v)
-			if v < 0.9 then return "Very soft: floats and leans a lot" end
-			if v < 1.2 then return "Soft: comfy, leans in turns" end
-			if v <= 2.2 then return "Medium: right for most tanks" end
-			if v <= 3 then return "Firm: flat, a little harsh" end
-			return "Very firm: flat, crashes on bumps"
+			if v < 1.3 then return "Very soft: floats and leans a lot" end
+			if v < 2.2 then return "Soft: leans hard in turns" end
+			if v <= 3.5 then return "Medium: flat, right for most tanks" end
+			if v <= 4.5 then return "Firm: very flat, a little harsh" end
+			return "Very firm: crashes on bumps"
 		end,
 		damping_ratio = function(v)
 			if v < 0.3 then return "Bouncy: keeps rocking after bumps" end
@@ -330,7 +330,7 @@ if CLIENT then
 		button(cp, "Clear selection", "smarter_suspension_clear")
 
 		section(cp, "01", "Ride")
-		rideSlider(cp, "Bounce frequency (Hz)", "frequency", 0.5, 4, 2)
+		rideSlider(cp, "Bounce frequency (Hz)", "frequency", 0.5, 6, 2)
 		note(cp, "How fast the hull bounces. Higher leans and dives less but rides harder. Watch LEAN and DIVE above.")
 		rideSlider(cp, "Damping ratio", "damping_ratio", 0.1, 1.5, 2)
 		note(cp, "How quickly a bounce dies out. Watch SETTLES above while you drag.")

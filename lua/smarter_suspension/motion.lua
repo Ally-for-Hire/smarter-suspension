@@ -4,8 +4,10 @@
 -- Model: a rigid hull of mass m on linear springs and dampers, one per wheel, with three degrees of freedom:
 -- heave z (up), pitch th (nose up) and roll ph (right side up). The wheel at (x forward, y right) of the centre of
 -- mass moves by d = z + x*th + y*ph and its spring pushes F = -k (d - u) - c (d' - u'), where u is the road under
--- that wheel. The centre of mass sits h above the wheel centres, so tilting it adds m*g*h*angle (it wants to tip
--- further) and accelerating adds m*a*h. Wheels follow the road (no wheel hop). Hull inertia is estimated from the
+-- that wheel. Each wheel is held on a straight travel line with its tilt locked to the hull (a sliding pillar), so
+-- the hull leans about the tyres' contact with the ground, not about the axles: with the weight H above the ground
+-- (M.arm), tilting adds m*g*H*angle (it wants to tip further) and a turn or stop adds m*a*H, the tyres' grip acting at
+-- the ground. Wheels follow the road (no wheel hop). Hull inertia is estimated from the
 -- wheel footprint, so the motion is a close approximation, not a replay of VPhysics.
 local M = {}
 
@@ -18,6 +20,14 @@ M.FPS = 60
 M.KMH = 0.09144    -- units/s to km/h (1 unit = 1 inch)
 
 -- veh = { mass, h, stations = { { x, y, k, c, ul } ... }, radius }
+
+-- The lever the hull leans on: height of the sprung weight above the tyres' contact with the ground (average over the
+-- wheels). veh.h is the weight's height above the wheel centres; station z (wheel centre height) and r override it.
+function M.arm(veh)
+	local n, sum = #veh.stations, 0
+	for _, s in ipairs(veh.stations) do sum = sum + (s.r or veh.radius or 20) - (s.z or -veh.h) end
+	return max(0, n > 0 and sum / n or veh.h)
+end
 function M.inertia(veh)
 	local x0, x1, y0, y1 = 1e9, -1e9, 1e9, -1e9
 	for _, s in ipairs(veh.stations) do
@@ -54,7 +64,8 @@ function M.static(veh, aLong, aLat)
 		local v = { 1, s.x, s.y }
 		for i = 1, 3 do for j = 1, 3 do K[i][j] = K[i][j] + s.k * v[i] * v[j] end end
 	end
-	local mgh = veh.mass * M.G * veh.h
+	local H = M.arm(veh)
+	local mgh = veh.mass * M.G * H
 	K[2][2], K[3][3] = K[2][2] - mgh, K[3][3] - mgh
 	-- the springs must out-stiffen the tipping term in every direction (positive definite, Sylvester) or the hull falls over
 	local d2 = K[1][1] * K[2][2] - K[1][2] * K[2][1]
@@ -62,7 +73,7 @@ function M.static(veh, aLong, aLat)
 		+ K[1][3] * (K[2][1] * K[3][2] - K[2][2] * K[3][1])
 	if K[1][1] <= 0 or d2 <= 0 or d3 <= 0 then return nil end
 	-- braking: inertia pushes the centre of mass forward, nose goes down; turning left: it pushes right, right side down
-	local q = solve3(K, { 0, -veh.mass * (aLong or 0) * veh.h, -veh.mass * (aLat or 0) * veh.h })
+	local q = solve3(K, { 0, -veh.mass * (aLong or 0) * H, -veh.mass * (aLat or 0) * H })
 	if not q then return nil end
 	return q[1], q[2], q[3]
 end
@@ -103,7 +114,7 @@ function M.tipping(veh)
 	local _, th1 = M.static(veh, 1, 0)
 	local out = { H = H, side = min(-y0, y1), ends = min(-x0, x1), front = x1, right = y1, frac = frac }
 	if not ph1 or not th1 then out.lat, out.long = 0, 0 return out end
-	local lean = abs(veh.h) * frac * M.G -- outward shift of the weight per g, per radian of lean per unit push
+	local lean = M.arm(veh) * frac * M.G -- outward shift of the weight per g, per radian of lean per unit push
 	out.lat = max(0, out.side / (H + lean * abs(ph1)))
 	out.long = max(0, out.ends / (H + lean * abs(th1)))
 	return out
@@ -118,6 +129,7 @@ function M.scene(veh, kind, opts)
 	local h = dt / sub
 	local Ith, Iph, x0, x1 = M.inertia(veh)
 	local m, G, n = veh.mass, M.G, #veh.stations
+	local arm = M.arm(veh)
 	local bumpH = max(opts.bump or 12, 1)
 	local bumpLen = max(2.2 * (veh.radius or 20), 24)
 	local speed = opts.speed or M.SPEED
@@ -139,7 +151,7 @@ function M.scene(veh, kind, opts)
 			local t = f * dt
 			local aLong = kind == "brake" and a * ramp(t, 0.3, 2.0, 0.25) or 0
 			local aLat = kind == "turn" and a * ramp(t, 0.3, 2.0, 0.25) or 0
-			local Fz, Mth, Mph = 0, -m * aLong * veh.h + m * G * veh.h * th, -m * aLat * veh.h + m * G * veh.h * ph
+			local Fz, Mth, Mph = 0, -m * aLong * arm + m * G * arm * th, -m * aLat * arm + m * G * arm * ph
 			for i = 1, n do
 				local s = veh.stations[i]
 				if kind == "bump" then u[i], ud[i] = bumpAt(speed * t - lead - (x1 - s.x), bumpH, bumpLen)
@@ -161,7 +173,7 @@ function M.scene(veh, kind, opts)
 					-- the hull's lean moves the weight toward the wheel line it would tip over (turn left: right side;
 					-- braking: front), shortening the lever that keeps it down
 					local acc = kind == "turn" and aLat or aLong
-					local shift = (kind == "turn" and -ph or -th) * veh.h * tp.frac
+					local shift = (kind == "turn" and -ph or -th) * arm * tp.frac
 					local d = dist0 - shift
 					local cp, sp = cos(psi), math.sin(psi)
 					local tau = mt * (acc * (d * sp + tp.H * cp) - G * (d * cp - tp.H * sp))
@@ -240,9 +252,9 @@ end
 -- Words for the numbers (shared by the menu, the HUD and the README art).
 function M.words(mt)
 	local w = {}
-	w.freq = mt.freq < 1.2 and "SOFT" or (mt.freq <= 2.2 and "MEDIUM" or "FIRM")
-	w.lean = mt.tips and "TIPS OVER" or (mt.lean < 1.5 and "FLAT" or (mt.lean < 4 and "SOME LEAN" or "LEANS A LOT"))
-	w.dive = mt.tips and "TIPS OVER" or (mt.dive < 1.5 and "FLAT" or (mt.dive < 4 and "SOME DIVE" or "DIVES A LOT"))
+	w.freq = mt.freq < 2.2 and "SOFT" or (mt.freq <= 3.5 and "MEDIUM" or "FIRM")
+	w.lean = mt.tips and "TIPS OVER" or (mt.lean < 0.75 and "FLAT" or (mt.lean < 1.5 and "SOME LEAN" or "LEANS A LOT"))
+	w.dive = mt.tips and "TIPS OVER" or (mt.dive < 0.75 and "FLAT" or (mt.dive < 1.5 and "SOME DIVE" or "DIVES A LOT"))
 	-- a GMod wheel grips at about 1 g, so a vehicle that needs more than that to tip cannot be tipped by turning alone
 	w.tip = mt.tip == nil and "" or (mt.tip < 0.6 and "TOPPLES" or (mt.tip < 1.0 and "RISKY" or "STABLE"))
 	w.bounce = mt.bounces == 0 and "NO BOUNCE" or (mt.bounces == 1 and "ONE BOUNCE" or (mt.bounces .. " BOUNCES"))
