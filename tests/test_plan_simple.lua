@@ -78,12 +78,13 @@ local junk = { frequency = 0.6, damping_ratio = 1.4, bias = 0.5, travel_angle = 
 	override_constant = 50, override_damping = 9000, ride_offset = 3 }
 local function cfg(t) local c = {} for k, v in pairs(junk) do c[k] = v end for k, v in pairs(t) do c[k] = v end return c end
 
--- simple mode: Firmness 50 on testbed 5 is about 3 Hz and leans the target amount; the junk advanced values are ignored
+-- simple mode: Firmness 50 on testbed 5 is about 3 Hz and leans the target amount; the junk advanced values are ignored,
+-- except ride height and travel angle, which both menus set
 local plan, err = SS.Plan(base, wheels, cfg({ advanced = 0, firmness = 50 }))
 ok(plan ~= nil, "simple plan builds: " .. tostring(err))
 if plan then
 	ok(plan.simple and math.abs(plan.frequency - 3.0) < 0.1, ("simple frequency about 3 Hz: %.2f"):format(plan.frequency))
-	ok(plan.angle == 0 and plan.armLength == 1000, "simple ignores travel angle and arm length")
+	ok(plan.angle == 30 and plan.armLength == 1000, "simple uses the travel angle, ignores arm length")
 	-- auto bias: one of the candidates, never firmer at the front; with a rear bias the rear wheels bounce faster
 	ok(plan.bias <= 0 and plan.bias >= -0.75, ("auto bias in range: %g"):format(plan.bias))
 	if plan.bias < 0 then

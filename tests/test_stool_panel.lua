@@ -40,13 +40,14 @@ end
 for _, k in ipairs({ "advanced", "firmness", "frequency", "ride_offset" }) do ok(TOOL.ClientConVar[k] ~= nil, "convar " .. k) end
 ok(TOOL.ClientConVar.advanced == "0" and TOOL.ClientConVar.firmness == "50", "menu starts simple, balanced")
 
--- simple: two ride sliders, the optional wheel-mass ratio (Wheels), the HUD size display slider, no Hz anywhere
+-- simple: three ride sliders, the optional wheel-mass ratio (Wheels), the HUD size display slider, no Hz anywhere
 log = {}
 TOOL.BuildCPanel(panel)
 local simple = sliders()
-ok(#simple == 4 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
-	and simple[3][3] == "smarter_suspension_wheel_ratio" and simple[4][3] == "smarter_suspension_ui_scale",
-	"simple menu: Firmness, Ride height, wheel mass ratio, HUD size")
+ok(#simple == 5 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
+	and simple[3][3] == "smarter_suspension_travel_angle" and simple[4][3] == "smarter_suspension_wheel_ratio"
+	and simple[5][3] == "smarter_suspension_ui_scale",
+	"simple menu: Firmness, Ride height, Travel angle, wheel mass ratio, HUD size")
 ok(TOOL.ClientConVar.wheel_ratio == "0", "wheel mass ratio starts off (keeps the wheels' own masses)")
 local hasBox = false
 for _, e in ipairs(log) do

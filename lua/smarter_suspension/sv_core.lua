@@ -152,12 +152,13 @@ local function num(cfg, key)
 	return tonumber(v) or SS.Defaults[key]
 end
 
--- Simple mode (advanced = 0): only firmness and ride_offset come from the player. Everything else takes the tested
+-- Simple mode (advanced = 0): firmness, ride_offset and the travel angle (travel_angle, or auto_angle + bump_height)
+-- come from the player, the same values the advanced menu sets. Everything else takes the tested
 -- value; the frequency is solved per vehicle in SS.Plan and the spring grows to fit its preload.
 SS.TuneCache, SS.TuneCacheSize = {}, 0 -- simple-mode frequency and bias per vehicle geometry + firmness
 
 local SIMPLE_FIXED = {
-	damping_ratio = SSMotion.SIMPLE.zeta, mode = 1, bias = 0, rdamping = 1, travel_angle = 0, auto_angle = 0,
+	damping_ratio = SSMotion.SIMPLE.zeta, mode = 1, bias = 0, rdamping = 1,
 	arm_length = 1000, spring_length = 100, radius = 0, nocollide = 1, up_limit = 0, cap_com = 0, droop_limit = 0,
 	override_constant = 0, override_damping = 0, override_preload = -1,
 }

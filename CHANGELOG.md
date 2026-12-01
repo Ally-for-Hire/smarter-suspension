@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Travel angle in the simple menu.** The simple menu now has Firmness, Ride height and Travel angle. Ride height and
+  travel angle are shared with the advanced menu, and a simple build now uses the travel angle (it used to be
+  forced to 0).
+
 ## 1.5.1
 
 - Fixed: the tool gun's top-left help box showed `#tool.smarter_suspension.0`. It now lists the controls with the

@@ -327,7 +327,7 @@ if CLIENT then
 			return v > 0 and "Firmer front, softer rear" or "Firmer rear, softer front"
 		end,
 		travel_angle = function(v)
-			if on("auto_angle") then return "Set from the bump height below" end
+			if on("auto_angle") then return "Set from the design bump height" end
 			if v <= 0 then return "Straight up and down" end
 			return v < 15 and "Rises slightly backwards" or "Rises backwards (trailing arms)"
 		end,
@@ -405,7 +405,7 @@ if CLIENT then
 			.. "the old masses back.")
 	end
 
-	-- Two menus. Simple (the default): Firmness and Ride height; the tool works out everything else from the vehicle.
+	-- Two menus. Simple (the default): Firmness, Ride height and Travel angle; the tool works out the rest from the vehicle.
 	-- Advanced: every setting. Ticking the box rebuilds the panel in place.
 	function TOOL.BuildCPanel(cp)
 		if fx() then fx().Header(cp) end
@@ -437,6 +437,9 @@ if CLIENT then
 				.. "balance are worked out from your vehicle (rear a little firmer, so turns stop when you let go).")
 			rideSlider(cp, "Ride height", "ride_offset", -20, 20, 1)
 			note(cp, "Raise or lower the hull from where you built it.")
+			rideSlider(cp, "Travel angle (deg)", "travel_angle", 0, 45, 1)
+			note(cp, "0 moves the wheels straight up and down. Above 0 they rise backwards, like trailing arms, and ride "
+				.. "up kerbs and steps more easily. Shared with the advanced menu.")
 			wheels(cp, "02")
 			display(cp, "03")
 			return

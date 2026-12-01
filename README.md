@@ -79,7 +79,7 @@ The HUD warns as well. Springs barely change this: wider-set wheels or lower wei
 
 ## Features
 
-- **Two sliders.** Firmness and Ride height; the tool solves the springs, damping and front/rear balance for your
+- **Three sliders.** Firmness, Ride height and Travel angle; the tool solves the springs, damping and front/rear balance for your
   build. Tick **Show every setting** for full control.
 - **Reads real masses.** Everything physically constrained to the baseplate counts; parented props are ignored
   (they carry no physical weight). Each wheel's load is split around the true centre of mass.
@@ -191,12 +191,13 @@ sprung centre of mass. Spring `k = m (2 pi f)^2`, damping `c = 2 zeta sqrt(k m)`
 All settings are in the tool menu, under the motion preview (see [See it move](#see-it-move)). Each slider shows what
 its value will do as you drag it. Right click any slider to reset it.
 
-**The menu starts simple: two sliders.**
+**The menu starts simple: three sliders.**
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Firmness | 50 | Soft soaks up bumps but leans in turns; firm stays flat. 0 leans about 3° in a hard turn, 50 about 0.55°, 100 about 0.2° |
 | Ride height | 0 | Raise (+) or lower (-) the hull from where you built it |
+| Travel angle (deg) | 0 | 0 = wheels move straight up and down; above 0 they rise backwards, like trailing arms, and climb kerbs and steps more easily |
 
 You pick the feel; the tool works out the springs. Firmness sets how far the hull may lean in a hard turn, and the
 bounce frequency that gives that lean is solved from **your** vehicle's weight, height and wheel spread: a low, wide
