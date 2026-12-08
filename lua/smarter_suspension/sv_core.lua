@@ -233,10 +233,24 @@ function SS.CollectSprung(base, wheelSet, upW)
 	return mass, moment / math_max(mass, 1e-6), parts, parented, { swing = swing, groups = used, hull = hull, rigid = rigid }
 end
 
+-- Every numeric setting comes in through num(). Players type the tool's convars and scripts pass anything, so a value that
+-- is not finite becomes the default and the rest is clamped. Each range holds its menu slider with room to spare.
+local BOUNDS = {
+	advanced = { 0, 1 }, flip_front = { 0, 1 }, swap_axes = { 0, 1 }, nocollide = { 0, 1 }, cap_com = { 0, 1 },
+	auto_angle = { 0, 1 }, axles = { 0, 2 }, mode = { 1, 2 },
+	firmness = { 0, 100 }, ride_offset = { -100, 100 }, travel_angle = { -45, 45 }, wheel_ratio = { 0, 100 },
+	frequency = { 0.1, 20 }, damping_ratio = { 0, 5 }, rdamping = { 0, 10 }, bias = { -1, 1 }, bump_height = { 0, 200 },
+	radius = { 0, 1000 }, arm_length = { 50, 10000 }, spring_length = { 10, 5000 }, up_limit = { 0, 1000 },
+	droop_limit = { 0, 1000 }, override_damping = { 0, 1e6 }, override_preload = { -1, 1000 },
+	override_constant = { 0, 5e6, off = 1 }, -- below 1 is "off": a near-zero spring would ask for an endless preload
+}
 local function num(cfg, key)
-	local v = cfg[key]
-	if v == nil then v = SS.Defaults[key] end
-	return tonumber(v) or SS.Defaults[key]
+	local v = tonumber(cfg[key])
+	if not v or v ~= v or v == math.huge or v == -math.huge then return SS.Defaults[key] end
+	local b = BOUNDS[key]
+	if not b then return v end
+	if b.off and v < b.off then return 0 end
+	return math_max(b[1], math_min(b[2], v))
 end
 
 -- Automatic unless the player opens it. Every setting of the advanced menu is a dropdown (a "knob"): closed, the tool
@@ -535,6 +549,8 @@ function SS.Plan(base, wheels, cfg)
 				limit = limit and math_min(limit, cap) or cap
 			end
 		end
+		-- a very soft hand-set spring on a heavy hull asks for a preload longer than any map: stop at 10000 units
+		s.preload = math_min(s.preload, 10000)
 		plan.stations[i] = {
 			wheel = w, centerL = centersL[i], radius = radii[i], wheelMass = wm,
 			ratio = s.mass / math_max(wm, 1e-6),
@@ -1055,7 +1071,9 @@ end
 if duplicator and duplicator.RegisterEntityModifier and not (duplicator.EntityModifiers or {}).mass then
 	duplicator.RegisterEntityModifier("mass", function(_, ent, data)
 		local po = IsValid(ent) and ent:GetPhysicsObject()
-		if data and tonumber(data.Mass) and IsValid(po) then po:SetMass(math_max(0.001, math_min(50000, tonumber(data.Mass)))) end
+		local m = data and tonumber(data.Mass)
+		if not m or m ~= m or m == math.huge or m == -math.huge then return end -- dupe files are player-written
+		if IsValid(po) then po:SetMass(math_max(0.001, math_min(50000, m))) end
 		duplicator.StoreEntityModifier(ent, "mass", data)
 	end)
 end
