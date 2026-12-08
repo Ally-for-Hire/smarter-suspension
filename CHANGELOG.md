@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0
 
 - **Wheel mass is a slider in both menus.** It sits under Wheels: 0 keeps your masses, above 0 Build sets every wheel
   to the hull's weight per wheel divided by that ratio, and the slider shows the kg as you drag it. It used to hide in
@@ -16,6 +16,15 @@
   warning that names a control the menu does not have.
 - **The advanced menu no longer says everything twice.** A slider under a dropdown no longer repeats the dropdown's
   name; its line of plain words takes the label's place.
+- **Typed settings are checked.** A console variable set to something that is not a number, or far outside its slider,
+  now falls back to the default or the nearest allowed value, and a dupe file with a broken wheel mass is ignored. A
+  very soft hand-set spring on a heavy hull no longer asks for a preload longer than the map.
+- **Build and Remove are rate limited,** one per player every half second, and Remove now refuses props you do not
+  own, as Build already did.
+- A new test shows the tool draws nothing while you hold something else.
+- **The page says what the code does.** Stability, server cost, build pacing and download size are reworded, and a
+  test checks the README and Workshop claims against the code.
+- The tests now run on GitHub on every change, and the Workshop upload cannot run if one fails.
 
 ## 1.8.0
 
