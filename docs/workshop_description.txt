@@ -58,4 +58,6 @@ The menu shows a live animation of [i]your[/i] vehicle on [i]your[/i] settings: 
 Full guide, every setting, tuning tips and troubleshooting: [url=https://github.com/Ally-for-Hire/smarter-suspension]github.com/Ally-for-Hire/smarter-suspension[/url]
 Found a bug or want a feature? Open an issue on GitHub or leave a comment below.
 
+Made with assistance from Claude, an AI coding helper.
+
 If it saved you some elastic fiddling, a thumbs up helps other builders find it.

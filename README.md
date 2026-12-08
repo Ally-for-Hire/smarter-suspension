@@ -387,6 +387,10 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 - Publishing a GitHub release also uploads the addon to the Steam Workshop ([`.github/workflows/workshop.yml`](.github/workflows/workshop.yml));
   setup and manual runs in [`.github/WORKSHOP.md`](.github/WORKSHOP.md).
 
+## Credits
+
+Made with assistance from Claude, an AI coding helper.
+
 ## License
 
 [MIT](LICENSE)
