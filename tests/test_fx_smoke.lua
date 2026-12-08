@@ -388,8 +388,49 @@ local function runAll(FX, label)
 	assert(next(FX.ghosts) == nil, label .. ": ghost models should be removed")
 end
 
+-- Idle cost: with another weapon out and a stale view still set, the per-frame hooks draw nothing at all. The same
+-- frames with the tool out must draw, so a hook that stopped working cannot pass as "idle".
+local function idleCost(FX)
+	local COUNTED = { "render.DrawBeam", "surface.DrawRect", "surface.DrawLine", "DrawModel", "RoundedBox" }
+	local function hundred()
+		FX.SetView(full)
+		EYE_IDX = 2
+		hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false) -- builds the rig to aim at
+		FX.DrawLabels(full) -- aiming at a wheel, so ghosts and the travel lines are due; the aim goes stale too
+		T = T + 10 -- past every banner, toast and click ring
+		local before = {}
+		for _, k in ipairs(COUNTED) do before[k] = calls[k] end
+		for _ = 1, 100 do
+			T = T + 0.016
+			hooks["HUDPaint/SmarterSuspensionFX"]()
+			hooks["HUDPaint/SmarterSuspensionFX_World2D"]()
+			hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+			hooks["Think/SmarterSuspensionFX"]()
+			hooks["HUDShouldDraw/SmarterSuspensionFX_Crosshair"]("CHudCrosshair")
+		end
+		local drawn = {}
+		for _, k in ipairs(COUNTED) do drawn[k] = calls[k] - before[k] end
+		return drawn, hooks["HUDShouldDraw/SmarterSuspensionFX_Crosshair"]("CHudCrosshair")
+	end
+	local out, hidden = hundred()
+	assert(out["render.DrawBeam"] > 0 and out["surface.DrawRect"] > 0 and out.DrawModel > 0 and hidden == false,
+		("idle control: with the tool out 100 frames drew %d beams, %d bars, %d ghosts"):format(
+			out["render.DrawBeam"], out["surface.DrawRect"], out.DrawModel))
+	local held = weapon.GetClass
+	weapon.GetClass = function() return "weapon_physgun" end
+	local idle, crosshair = hundred()
+	weapon.GetClass = held
+	EYE_IDX = 3
+	for _, k in ipairs(COUNTED) do assert(idle[k] == 0, "idle cost: " .. k .. " ran " .. idle[k] .. " times with the tool away") end
+	assert(crosshair == nil, "idle cost: the stock crosshair stays hidden with the tool away")
+	print(("idle cost ok: tool out %d beams, %d bars, %d ghosts; tool away 0 draws in 100 frames"):format(
+		out["render.DrawBeam"], out["surface.DrawRect"], out.DrawModel))
+end
+
 -- 1) scheme HUD fonts present, 2) absent (fallback fonts), 3) ghosts + sounds off
-runAll(load(), "scheme fonts")
+local first = load()
+runAll(first, "scheme fonts")
+idleCost(first)
 schemeFonts = {}
 fonts = {}
 runAll(load(), "fallback fonts")
