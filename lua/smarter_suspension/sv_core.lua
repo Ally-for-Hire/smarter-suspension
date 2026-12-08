@@ -241,14 +241,13 @@ end
 
 -- Automatic unless the player opens it. Every setting of the advanced menu is a dropdown (a "knob"): closed, the tool
 -- works it out (the same values as the simple menu); open, the player's value is used. cfg.manual lists the open
--- knobs ("frequency bias ..."); the simple menu (advanced = 0) opens none. Firmness, ride_offset, travel_angle and
--- axles are always the player's. Frequency and bias are solved per vehicle in SS.Plan, the spring length grows to fit
+-- knobs ("frequency bias ..."); the simple menu (advanced = 0) opens none. Firmness, ride_offset, travel_angle,
+-- wheel_ratio and axles are always the player's. Frequency and bias are solved per vehicle in SS.Plan, the spring length grows to fit
 -- its preload. Callers that send advanced = 1 and no manual list (old scripts) keep every value as given.
 SS.TuneCache, SS.TuneCacheSize = {}, 0 -- solved frequency and bias per vehicle geometry + firmness
 SS.Knobs = {
 	{ "frequency" }, { "damping_ratio", auto = { damping_ratio = SSMotion.SIMPLE.zeta } },
 	{ "rdamping", auto = { rdamping = 1 } }, { "bias" }, { "equal_stiffness", auto = { mode = 1 } },
-	{ "wheel_ratio", auto = { wheel_ratio = 0 } },
 	{ "bump_angle", auto = { auto_angle = 0 }, open = { auto_angle = 1 } },
 	{ "radius", auto = { radius = 0 } }, { "arm_length", auto = { arm_length = 1000 } }, { "spring_length" },
 	{ "bump_stop", auto = { up_limit = 0, cap_com = 0 } }, { "droop", auto = { droop_limit = 0 } },
@@ -502,6 +501,8 @@ function SS.Plan(base, wheels, cfg)
 	local upLimit = num(cfg, "up_limit")
 	local droop = num(cfg, "droop_limit")
 	local wheelMassSum, offAxis, worstAxis, capped = 0, 0, 0, 0
+	local cappedMass, cappedShare = math.huge, 1 -- lightest capped wheel (kg) and the smallest share of the wanted damping it got
+	local preloadTight = false
 	local axleW = (base:LocalToWorld(right) - base:GetPos()):GetNormalized()
 	for i, w in ipairs(list) do
 		local s = result.stations[i]
@@ -518,9 +519,11 @@ function SS.Plan(base, wheels, cfg)
 			local tick = (engine and engine.TickInterval and engine.TickInterval()) or (1 / 66)
 			local cmax = 0.62 * wm / math_max(tick, 1e-4)
 			if s.damping > cmax then
+				cappedShare = math_min(cappedShare, cmax / s.damping)
 				s.zeta = s.zeta * cmax / s.damping
 				s.damping = cmax
 				capped = capped + 1
+				cappedMass = math_min(cappedMass, wm)
 			end
 		end
 		local limit = upLimit > 0 and upLimit or nil
@@ -543,10 +546,13 @@ function SS.Plan(base, wheels, cfg)
 			-- an automatic spring length grows to keep the preload under 70% of it
 			plan.springLength = math_max(plan.springLength, math.ceil(s.preload / 0.7))
 		elseif s.preload > plan.springLength * 0.8 then
-			plan.warnings[#plan.warnings + 1] = "Preload is close to the spring length; raise Spring length."
+			preloadTight = true
 		end
 	end
 	plan.wheelMass = wheelMassSum
+	if preloadTight then
+		plan.warnings[#plan.warnings + 1] = "Preload is close to the spring length, so the spring has little room to move: raise Spring length."
+	end
 	-- Physics-step stability (SSMath.stepCheck): a light hull on stiff, well damped springs can rattle itself apart.
 	-- Automatic values are brought back under the limit (damping first); values the player set are kept and warned about.
 	local function stepState()
@@ -588,7 +594,19 @@ function SS.Plan(base, wheels, cfg)
 		plan.warnings[#plan.warnings + 1] = ("Springs at GMod's limit (%d of 50000 a wheel): this build is softer than asked. More wheels or less weight make it firmer."):format(SS.MaxSprings())
 	end
 	if capped > 0 then
-		plan.warnings[#plan.warnings + 1] = ("%d damper(s) limited to stay stable on light wheels. Use heavier wheels or a lower damping ratio."):format(capped)
+		-- Why: a damper pushes a wheel by (damping x speed) every physics tick; past about 0.62 x the wheel's mass per
+		-- tick that push overshoots and the wheel shakes. So wheels that are light for their share of the hull cannot take
+		-- the full damping. Only name controls the open menu has: the Wheel mass slider is in both.
+		local fix
+		if wheelRatio > 0 then
+			fix = "Lower the Wheel mass slider (heavier wheels) or soften Firmness."
+		elseif mass / #list / 2 > cappedMass * 1.2 then -- the slider at 2 would add mass to the lightest wheel
+			fix = "Set the Wheel mass slider above 0 (about 2 to start) and Build will give every wheel more mass, or use heavier wheels."
+		else
+			fix = "Use heavier wheels, or soften Firmness."
+		end
+		plan.warnings[#plan.warnings + 1] = ("%d wheel(s) can only take %.0f%% of the damping this build wants: the lightest, %.0f kg, would shake with more. The ride is a little bouncier than planned. %s")
+			:format(capped, cappedShare * 100, cappedMass, fix)
 	end
 	if offAxis > 0 and plan.axles > 0 then
 		plan.warnings[#plan.warnings + 1] = ("%d wheel(s) roll about an axis up to %.0f deg off the axle line: they will fight the bearing when driven. Re-angle them."):format(offAxis, worstAxis)
@@ -597,9 +615,9 @@ function SS.Plan(base, wheels, cfg)
 	local ratio = (mass / #list) / math_max(wheelMassSum / #list, 1e-6)
 	plan.ratio = ratio
 	if ratio < 1 then
-		plan.warnings[#plan.warnings + 1] = ("Wheels outweigh their share of hull (%.1f:1): steady, but bumps shove the hull."):format(ratio)
+		plan.warnings[#plan.warnings + 1] = ("Wheels outweigh their share of hull (%.1f:1): steady, but bumps shove the hull. Raise the Wheel mass slider to 1 or more, or use lighter wheels."):format(ratio)
 	elseif ratio > 5 then
-		plan.warnings[#plan.warnings + 1] = ("Wheels are very light for this hull (%.1f:1): may chatter or bounce."):format(ratio)
+		plan.warnings[#plan.warnings + 1] = ("Wheels are very light for this hull (%.1f:1): they may chatter or bounce. Set the Wheel mass slider to about 2, or use heavier wheels."):format(ratio)
 	end
 
 	-- Whole-vehicle tip-over from the real geometry (any wheel size or placement): how hard a sideways or fore-aft push

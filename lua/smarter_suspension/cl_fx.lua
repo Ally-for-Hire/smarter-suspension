@@ -1471,7 +1471,8 @@ end
 function FX.Slider(cp, label, cvar, lo, hi, dec, describe)
 	local SEGS = 32
 	local p = vgui.Create("DPanel")
-	p:SetTall(describe and 70 or 50)
+	local bare = label == nil or label == "" -- under a dropdown header that already names it
+	p:SetTall(describe and not bare and 70 or 50)
 	p:SetCursor("hand")
 	p.seg = -1
 	local function get() local cv = GetConVar(cvar) return cv and cv:GetFloat() or lo end
@@ -1504,11 +1505,11 @@ function FX.Slider(cp, label, cvar, lo, hi, dec, describe)
 		local hov = hoverOf(self)
 		hevBox(w, h, hov)
 		local v = get()
-		draw.SimpleText(label, "SSHL_MenuSub", 10, 6, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		if not bare then draw.SimpleText(label, "SSHL_MenuSub", 10, 6, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP) end
 		draw.SimpleText(("%." .. (dec or 0) .. "f"):format(v), "SSHL_MenuSub", w - 10, 6, AMBER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 		if describe then
 			local text = describe(v)
-			if text then draw.SimpleText(text, "SSHL_MenuNote", 10, 28, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP) end
+			if text then draw.SimpleText(text, "SSHL_MenuNote", 10, bare and 8 or 28, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP) end
 		end
 		local frac = hi > lo and mclamp((v - lo) / (hi - lo), 0, 1) or 0
 		local gap = 2

@@ -95,7 +95,7 @@ The HUD warns as well. Springs barely change this: wider-set wheels or lower wei
   the old links between that wheel and the hull.
 - **Tanks or cars.** Link each side's wheels so they spin together like a track (drive the hub wheel), or skip the
   bearings for car wheels that steer or have their own axles.
-- **Can set the wheel masses for you.** An optional ratio gives every wheel the same mass, a set fraction of the hull's
+- **Can set the wheel masses for you.** An optional slider gives every wheel the same mass, a set fraction of the hull's
   weight per wheel; 0 leaves your masses alone. Undo puts the old ones back.
 - **Stable by design.** Automatic damping is capped below the point where VPhysics starts to shake light wheels,
   and the HUD tells you when that happens.
@@ -218,7 +218,7 @@ The front/rear balance is automatic too: the rear is made as firm as it can be w
 more dive), because a firmer rear stops a tracked vehicle turning sooner when you let go of the steering.
 
 Under them, **Wheels** picks Tank (each wheel on its own), Tank with each side linked, or Car (no axle bearings); see
-[What it builds](#what-it-builds). The advanced menu adds an optional **Wheel mass** dropdown, a hull to wheel
+[What it builds](#what-it-builds). A **Wheel mass** slider (in both menus) sets a hull to wheel
 ratio r:
 
 | Wheel mass (hull to wheel ratio) | What happens on build |
@@ -245,7 +245,6 @@ automatic. With every dropdown closed, a build is the same as a simple-menu buil
 | Relative damping | 1.0 | Extra damping of relative wheel and hull motion |
 | Front / rear balance | Firmest rear that costs no ride | Front stiffness bias (+ front firmer); the hull stays level either way |
 | Spring rule | Same bounce rate on every wheel | Tick for the same spring constant everywhere |
-| Wheel mass | Wheels keep their masses | Hull to wheel mass ratio (see above) |
 | **Geometry** | | |
 | Travel angle from bump height | Off: the Travel angle slider is used | Design bump height; the angle is derived from it and the wheel radius |
 | Wheel radius | Measured from each wheel | One radius for every wheel |
@@ -342,14 +341,14 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 | "No axle bearings (car wheels)" | Expected with Car. Your own steering or axle constraints must hold each wheel upright |
 | "wheel(s) sit on the centre line and are not linked" | Linked wheels pair up by side; a wheel in the middle belongs to neither. Drive it separately or move it to a side |
 | Linked side does not move | Only the hub wheel needs power: the middle wheel (odd count) or the rearmost (even count) of each side |
-| "damper(s) limited to stay stable on light wheels" | See [Tuning](#tuning): heavier wheels or a lower damping ratio |
+| "wheel(s) can only take N% of the damping this build wants" | The wheels are light for their share of the hull, and full damping would make them shake. Set the Wheel mass slider above 0 (about 2), use heavier wheels, or soften Firmness. It is only a note: the build still works, a little bouncier |
 | "Centre of mass is outside the wheels" | Some wheels would lift. Move wheels outward or move weight inward |
 | "Preload is close to the spring length" | Raise Spring length in Geometry (advanced; the simple menu sizes the spring itself) |
 | "The weight sits ... ahead of the middle of the wheels" | It will keep turning after you let go of the steering. Move the wheels forward or the weight back |
 | "Firmness is at its limit for this build" | The weight is high for how far apart the wheels are. Set the wheels wider or carry weight lower |
 | "Can flip sideways (or end over end) at ... g" | The weight sits high for how far out the wheels reach. Set the wheels wider or carry weight lower; stiffer springs barely help |
 | Hull sits lower than built | Something heavy was added after building. Rebuild (E + right click again) |
-| Wheels shake | Lower the damping ratio, or make the wheels heavier (Wheel mass ratio about 2) |
+| Wheels shake | Lower the damping ratio, or make the wheels heavier (Wheel mass slider about 2) |
 | Hull is light but sags anyway | Parented props weigh nothing physically; welded ones do. The HUD shows the mass it read |
 
 ## Development

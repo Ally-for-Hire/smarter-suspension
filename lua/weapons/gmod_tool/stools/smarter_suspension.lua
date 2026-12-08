@@ -342,8 +342,13 @@ if CLIENT then
 			if v <= 0 then return "Off: keeps your wheel masses" end
 			local view = fx() and fx().view or {}
 			if view.mass and view.wheels and #view.wheels > 0 then
-				return ("Sets each wheel to %.0f kg"):format(math.max(1, view.mass / #view.wheels / v))
+				local kg = math.max(1, view.mass / #view.wheels / v)
+				if v > 5 then return ("%.0f kg each: light, may chatter"):format(kg) end
+				if v < 1 then return ("%.0f kg each: heavy, shoves the hull"):format(kg) end
+				return ("Sets each wheel to %.0f kg"):format(kg)
 			end
+			if v > 5 then return "Very light wheels: may chatter" end
+			if v < 1 then return "Wheels heavier than the hull share" end
 			return ("Each wheel: 1/%g of its hull share"):format(v)
 		end,
 		ride_offset = function(v)
@@ -457,6 +462,11 @@ if CLIENT then
 		tip(choice(cp, "Car (your own steering)", "smarter_suspension_axles", 0),
 			"No axle bearings: your own steering or axle constraints must hold each wheel upright.")
 
+		tip(rideSlider(cp, "Wheel mass", "wheel_ratio", 0, 10, 1),
+			"0 keeps your wheel masses. Above 0, Build gives every wheel the hull's weight per wheel divided by this ratio: "
+			.. "about 2 to 2.5 is the sweet spot, above 5 they chatter, below 1 bumps shove the hull. Undo puts the old "
+			.. "masses back.")
+
 		tip(check(cp, "Show every setting (advanced)", "smarter_suspension_advanced"),
 			"Every other setting as a dropdown. Closed, the tool works it out; open one to set it yourself.")
 		if not advanced then return end
@@ -465,35 +475,30 @@ if CLIENT then
 		knob(cp, "frequency", "Bounce frequency",
 			"Open to set the bounce rate yourself instead of from Firmness. Higher leans and dives less but rides harder: "
 			.. "watch LEAN and DIVE in the preview.",
-			function() return rideSlider(cp, "Bounce frequency (Hz)", "frequency", 0.5, 6, 2) end)
+			function() return rideSlider(cp, "", "frequency", 0.5, 6, 2) end)
 		knob(cp, "damping_ratio", "Damping", "How quickly a bounce dies out (automatic: 0.45). Watch SETTLES in the preview.",
-			function() return rideSlider(cp, "Damping ratio", "damping_ratio", 0.1, 1.5, 2) end)
+			function() return rideSlider(cp, "", "damping_ratio", 0.1, 1.5, 2) end)
 		knob(cp, "rdamping", "Relative damping", "Extra damping of all relative wheel and hull motion (automatic: 1).",
-			function() return rideSlider(cp, "Relative damping", "rdamping", 0, 1, 2) end)
+			function() return rideSlider(cp, "", "rdamping", 0, 1, 2) end)
 		knob(cp, "bias", "Front / rear balance",
 			"Automatic: the rear is made as firm as it can be without costing ride, so turns stop when you let go of the "
 			.. "steering. The hull stays level either way.",
-			function() return rideSlider(cp, "Front stiffness bias", "bias", -0.5, 0.5, 2) end)
+			function() return rideSlider(cp, "", "bias", -0.5, 0.5, 2) end)
 		knob(cp, "equal_stiffness", "Spring rule",
 			"Automatic: every wheel bounces at the same rate. Ticked: the same spring on every wheel, preload follows the load.",
 			function() return check(cp, "Equal spring constants", "smarter_suspension_equal_stiffness") end)
-		knob(cp, "wheel_ratio", "Wheel mass",
-			"Automatic: your wheels keep their masses. Open to give every wheel the hull's weight per wheel divided by this "
-			.. "ratio: about 2 to 2.5 is the sweet spot, above 5 they chatter, below 1 bumps shove the hull. Undo puts the "
-			.. "old masses back.",
-			function() return rideSlider(cp, "Hull to wheel mass ratio", "wheel_ratio", 0, 10, 1) end)
 
 		section(cp, "04", "Geometry")
 		knob(cp, "bump_angle", "Travel angle from bump height",
 			"Open to replace the Travel angle slider with the angle that clears this bump height for your wheel size.",
-			function() return rideSlider(cp, "Design bump height", "bump_height", 0, 40, 1) end)
+			function() return rideSlider(cp, "", "bump_height", 0, 40, 1) end)
 		knob(cp, "radius", "Wheel radius", "Automatic: measured from each wheel.",
-			function() return rideSlider(cp, "Wheel radius (0 = auto)", "radius", 0, 200, 1) end)
+			function() return rideSlider(cp, "", "radius", 0, 200, 1) end)
 		knob(cp, "arm_length", "Arm length",
 			"The two invisible ropes that hold each wheel in place (automatic: 1000, tested). Short arms swing the wheel in an arc.",
-			function() return rideSlider(cp, "Arm length", "arm_length", 100, 3000, 0) end)
+			function() return rideSlider(cp, "", "arm_length", 100, 3000, 0) end)
 		knob(cp, "spring_length", "Spring length", "Automatic: sized to fit the preload. Must be longer than the preload.",
-			function() return rideSlider(cp, "Spring length", "spring_length", 20, 400, 0) end)
+			function() return rideSlider(cp, "", "spring_length", 20, 400, 0) end)
 		knob(cp, "direction", "Front direction",
 			"Automatic: found from the wheel layout. Open only if the yellow arrow on the baseplate points the wrong way.",
 			function()
@@ -509,20 +514,20 @@ if CLIENT then
 		knob(cp, "bump_stop", "Bump stop",
 			"Automatic: off. Stops a wheel rising past a height; limits only stop the extremes, not the ride in between.",
 			function()
-				return rideSlider(cp, "Max up travel (0 = off)", "up_limit", 0, 100, 1),
+				return rideSlider(cp, "", "up_limit", 0, 100, 1),
 					tip(check(cp, "Cap up travel at the baseplate's mass centre", "smarter_suspension_cap_com"),
 						"Stops wheels rising past the hull's centre of mass, so it cannot sit on its belly.")
 			end)
 		knob(cp, "droop", "Droop", "Automatic: off. Limits how far a wheel can drop.",
-			function() return rideSlider(cp, "Max down travel (0 = off)", "droop_limit", 0, 100, 1) end)
+			function() return rideSlider(cp, "", "droop_limit", 0, 100, 1) end)
 
 		section(cp, "06", "Manual overrides (all wheels)")
 		knob(cp, "override_constant", "Spring constant", "Automatic: from the mass and bounce rate. Open for the same spring on every wheel.",
-			function() return rideSlider(cp, "Spring constant", "override_constant", 0, 200000, 0) end)
+			function() return rideSlider(cp, "", "override_constant", 0, 200000, 0) end)
 		knob(cp, "override_damping", "Damper", "Automatic: from the mass and damping, capped so light wheels do not shake. Open: not capped.",
-			function() return rideSlider(cp, "Damping", "override_damping", 0, 30000, 0) end)
+			function() return rideSlider(cp, "", "override_damping", 0, 30000, 0) end)
 		knob(cp, "override_preload", "Preload", "Automatic: holds your ride height. A fixed preload may change it.",
-			function() return rideSlider(cp, "Preload", "override_preload", -1, 50, 1) end)
+			function() return rideSlider(cp, "", "override_preload", -1, 50, 1) end)
 
 		display(cp, "07")
 	end

@@ -1,6 +1,6 @@
 -- Headless check of the tool menu (run: luajit tests/test_stool_panel.lua from the repo root). Loads the stool's
 -- client half with a recording stand-in for cl_fx.lua and checks both menus. Simple (the default): the preview, Build,
--- Firmness / Ride height / Travel angle and the wheel choice. Advanced: the same plus a dropdown for every setting the
+-- Firmness / Ride height / Travel angle, the wheel choice and the Wheel mass slider. Advanced: the same plus a dropdown for every setting the
 -- server can work out (sv_core.lua SS.Knobs), automatic until opened. Neither menu has text blocks: every control
 -- explains itself in a hover tooltip.
 local Mo = dofile("lua/smarter_suspension/motion.lua")
@@ -61,8 +61,9 @@ ok(TOOL.ClientConVar.wheel_ratio == "0", "wheel mass ratio starts off (keeps the
 log = {}
 TOOL.BuildCPanel(panel)
 local simple = of("slider")
-ok(#simple == 3 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
-	and simple[3][3] == "smarter_suspension_travel_angle", "simple menu: exactly Firmness, Ride height, Travel angle")
+ok(#simple == 4 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
+	and simple[3][3] == "smarter_suspension_travel_angle" and simple[4][3] == "smarter_suspension_wheel_ratio",
+	"simple menu: exactly Firmness, Ride height, Travel angle, Wheel mass")
 ok(#of("note") == 0 and #of("knob") == 0, "simple menu: no text blocks, no dropdowns")
 ok(#of("button") == 2, "simple menu: Build and Remove")
 local wc, hasBox, sockets = {}, false, false
@@ -82,11 +83,19 @@ for v = 0, 100, 10 do
 	ok(#t <= 40 and t:find("leans"), ("firmness %d says %q"):format(v, t))
 end
 
+-- the Wheel mass slider warns about its own extremes while you drag
+local wm = simple[4][6]
+SmarterSuspensionFX.view = { mass = 1000, wheels = { 1, 2 } }
+ok(wm(0):find("keeps your wheel masses") and wm(2):find("Sets each wheel") and wm(8):find("chatter") and wm(0.5):find("shoves"),
+	"Wheel mass slider describes off, sweet spot, too light and too heavy")
+SmarterSuspensionFX.view = nil
+ok(#wm(8) <= 40 and #wm(0.5) <= 40, "Wheel mass descriptions fit the slider")
+
 -- advanced: a dropdown for every knob the server knows, each with rows to show once opened
 local knobs = {}
 local src = io.open("lua/smarter_suspension/sv_core.lua"):read("*a")
 for name in src:match("SS%.Knobs = (%b{})"):gmatch('{ "([%w_]+)"') do knobs[#knobs + 1] = name end
-ok(#knobs >= 15, ("found the server's knobs: %d"):format(#knobs))
+ok(#knobs >= 14, ("found the server's knobs: %d"):format(#knobs))
 cv.smarter_suspension_advanced = 1
 ok(callbacks.smarter_suspension_advanced ~= nil, "checkbox has a rebuild callback")
 callbacks.smarter_suspension_advanced()
@@ -98,6 +107,13 @@ end
 for _, name in ipairs(knobs) do ok(menuKnobs[name] ~= nil, "advanced menu has a dropdown for " .. name) end
 ok(#of("knob") == #knobs, ("one dropdown per knob: %d vs %d"):format(#of("knob"), #knobs))
 ok(#of("note") == 0, "advanced menu: no text blocks")
+ok(menuKnobs.wheel_ratio == nil, "wheel mass is a plain slider, not a dropdown")
+-- a slider under a dropdown header leaves its label blank: the header already names it
+for _, e in ipairs(of("slider")) do
+	local inKnob = false
+	for _, k in ipairs(of("knob")) do for _, kid in ipairs(k.panel.kids or {}) do if kid == e.panel then inKnob = true end end end
+	ok(inKnob == (e[2] == ""), "slider " .. e[3] .. (inKnob and " under a dropdown has no repeated label" or " outside dropdowns keeps its label"))
+end
 local names = {}
 for _, e in ipairs(of("slider")) do names[e[3]:gsub("smarter_suspension_", "")] = true end
 for _, k in ipairs({ "firmness", "frequency", "damping_ratio", "rdamping", "bias", "travel_angle", "ride_offset", "arm_length",

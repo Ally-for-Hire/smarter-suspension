@@ -420,9 +420,9 @@ local rp = SS.Plan(mbase, mws, { wheel_ratio = 2 })
 local same = true
 for _, st in ipairs(rp.stations) do same = same and math.abs(st.wheelMass - share) < 1e-6 end
 ok(same and math.abs(rp.ratio - 2) < 1e-6, ("ratio 2: every wheel planned at %.1f kg, plan ratio %.2f"):format(share, rp.ratio))
-ok(SS.Plan(mbase, mws, { advanced = 0, wheel_ratio = 2 }).wheelRatio == 0, "the simple menu keeps the wheel masses")
-ok(SS.Plan(mbase, mws, { advanced = 1, manual = "wheel_ratio", wheel_ratio = 2 }).wheelRatio == 2,
-	"the ratio applies once its dropdown is open")
+ok(SS.Plan(mbase, mws, { advanced = 0, wheel_ratio = 2 }).wheelRatio == 2, "the simple menu applies the wheel mass slider")
+ok(SS.Plan(mbase, mws, { advanced = 1, manual = "", wheel_ratio = 2 }).wheelRatio == 2,
+	"the advanced menu applies it with every dropdown closed")
 for _, w in ipairs(mws) do w.Constraints = {} end
 mbase.Constraints = {}
 settle()

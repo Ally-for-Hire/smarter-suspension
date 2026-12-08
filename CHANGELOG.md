@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Wheel mass is a slider in both menus.** It sits under Wheels: 0 keeps your masses, above 0 Build sets every wheel
+  to the hull's weight per wheel divided by that ratio, and the slider shows the kg as you drag it. It used to hide in
+  an advanced dropdown and was ignored by the simple menu.
+- **Warnings always say why and what you can do, using only controls the open menu has.** The damping warning gives
+  the share of damping the wheels can take and the lightest wheel's mass, and points at the Wheel mass slider (it used
+  to say "lower the damping ratio", a control the simple menu lacks); it no longer suggests a slider setting that would
+  make your wheels lighter. The two wheel-weight warnings and the preload warning name their fix too, and the preload
+  warning no longer repeats once per wheel. The Wheel mass slider warns as you drag when wheels would be too light or
+  too heavy.
+- A new sweep test (`tests/test_combinations.lua`) plans over six vehicles, both menus, every dropdown open or closed
+  and the extreme of every slider (1300+ plans): no errors, no NaN, sane values, one sentence per warning, and no
+  warning that names a control the menu does not have.
+- **The advanced menu no longer says everything twice.** A slider under a dropdown no longer repeats the dropdown's
+  name; its line of plain words takes the label's place.
+
 ## 1.8.0
 
 - **Heavy tanks get the springs they ask for.** A GMod Elastic gives at most 50000 of stiffness, whatever constant it
