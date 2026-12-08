@@ -390,9 +390,9 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 - Publishing a GitHub release also uploads the addon to the Steam Workshop ([`.github/workflows/workshop.yml`](.github/workflows/workshop.yml));
   setup and manual runs in [`.github/WORKSHOP.md`](.github/WORKSHOP.md).
 
-## Credits
+## How it was made
 
-Made with assistance from Claude, an AI coding helper.
+I design this tool and test it in game on my own tanks. The code is written with Claude, an AI coding helper, working to my direction. Every release must pass the automated tests on GitHub before it can upload to the Steam Workshop, and physics changes are measured on a dedicated server first. If something breaks, open an issue or comment on the Workshop page and I'll fix it.
 
 ## License
 
