@@ -95,7 +95,11 @@ local function run()
 		local t0 = SysTime()
 		local p6, m6 = SmarterSuspension.Build(nil, six.hull, six.wheels, { axles = 1 })
 		local ms6 = (SysTime() - t0) * 1000
-		check(p6 and not p6.deferred and #m6 == 24, "6 wheels built inside the click: %d constraints in %.2f ms", #m6, ms6)
+		-- a wheel gets a bearing, two arm ropes and as many springs as the plan gives it (heavy wheels get several)
+		local want = 0
+		for _, st in ipairs(p6 and p6.stations or {}) do want = want + 3 + (st.springs or 1) end
+		check(p6 and not p6.deferred and want >= 24 and #m6 == want,
+			"6 wheels built inside the click: %d constraints of %d planned in %.2f ms", #m6, want, ms6)
 		out.six_ms = ms6
 	end)
 	timer.Simple(1.5, function()
