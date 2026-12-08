@@ -80,8 +80,25 @@ if SERVER then
 		return true
 	end
 
+	-- Build and Remove are console commands, so they can be bound or scripted: one accepted call per player per half
+	-- second, checked before any work. A refused call says so at most once a second.
+	local nextAct, nextTold = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+	local function throttled(ply)
+		local now = CurTime()
+		if now >= (nextAct[ply] or 0) then
+			nextAct[ply] = now + 0.5
+			return false
+		end
+		if now >= (nextTold[ply] or 0) then
+			nextTold[ply] = now + 1
+			notify(ply, "Slow down: one build or remove every half second.", N_HINT)
+		end
+		return true
+	end
+
 	function TOOL:SSBuild()
 		local ply = self:GetOwner()
+		if throttled(ply) then return false end
 		if not self:SSCheckOwnership() then
 			notify(ply, "You do not own every selected prop.", N_ERROR)
 			return false
@@ -112,8 +129,14 @@ if SERVER then
 	end
 
 	function TOOL:SSRemove()
+		local ply = self:GetOwner()
+		if throttled(ply) then return false end
+		if not self:SSCheckOwnership() then
+			notify(ply, "You do not own every selected prop.", N_ERROR)
+			return false
+		end
 		local removed = SmarterSuspension.Remove(self.SSBase, self:SSWheels())
-		notify(self:GetOwner(), ("Removed %d suspension constraints (wheel to baseplate and wheel to wheel)."):format(removed))
+		notify(ply,("Removed %d suspension constraints (wheel to baseplate and wheel to wheel)."):format(removed))
 		self.SSForce = true
 		return removed > 0
 	end
