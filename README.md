@@ -318,7 +318,7 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 
 ## Server owners
 
-- Lua only (about 140 KB), no content, no dependencies. After building it runs nothing: a suspension is plain stock
+- Lua only (under 200 KB), no content, no dependencies. After building it runs nothing: a suspension is plain stock
   constraints, counted under each player's constraints for cleanup and undo.
 - It only works on props the player owns when a CPPI prop protection addon is installed.
 - `smarter_suspension_max_wheels` (default 24, 0 = no limit) caps the wheels one build may take.
@@ -358,12 +358,16 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
   `garrysmod/addons/smarter_suspension`. Only the checkout loads. With both loaded, each file comes from whichever
   copy the engine picks, so the addon warns in the console.
 - `luajit tests/test_copies.lua` checks that warning.
-- `luajit tests/test_math.lua` checks the maths (80 checks).
+- `luajit tests/test_math.lua` checks the maths.
 - `luajit tests/test_motion.lua` checks the motion preview model against closed-form answers.
 - `luajit tests/test_fx_smoke.lua` runs every client draw path against a strict stub of the GMod API.
 - `luajit tests/test_stool_panel.lua` checks both menus (simple and advanced) and the switch between them.
 - `luajit tests/test_plan_simple.lua` runs the server plan in both modes on stand-in entities.
 - `luajit tests/test_wheel_cap.lua` checks the server wheel cap (`smarter_suspension_max_wheels`).
+- `luajit tests/test_combinations.lua` plans every menu and slider extreme on six vehicles and checks values and warnings.
+- `luajit tests/test_hostile.lua` feeds the plan and the dupe mass data values no slider can send.
+- `luajit tests/test_abuse.lua` checks the Build and Remove rate limit and the ownership check.
+- `luajit tests/test_docs.lua` checks what this page and the Workshop page claim against the code.
 - `selftest/zz_ss_selftest` holds physics self-tests for a dedicated server. They only run when the server's
   `data/ss_selftest/` folder holds a marker file (`run.txt`, `run_drive.txt`, `run_pivot.txt`, `run_steer.txt`,
   `run_wheels.txt`, `run_drift.txt`, `run_mass.txt`, `run_pace.txt`, `run_lean.txt`, `run_heavy.txt`, `run_stiff.txt` or
