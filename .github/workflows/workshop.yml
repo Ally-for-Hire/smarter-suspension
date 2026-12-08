@@ -45,6 +45,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install LuaJIT
+        run: sudo apt-get update && sudo apt-get install -y luajit
+      - name: Run every test
+        run: |
+          for f in tests/*.lua; do
+            echo "== $f"
+            luajit "$f" || exit 1
+          done
+
       - name: Pick the Workshop item
         id: item
         env:
