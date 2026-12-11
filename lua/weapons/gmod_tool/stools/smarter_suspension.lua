@@ -456,6 +456,7 @@ if CLIENT then
 	-- it does live and explains itself on hover. Advanced: the same, plus every other setting as a dropdown that stays
 	-- automatic until opened. Ticking the box rebuilds the panel; opening a dropdown only shows its rows.
 	function TOOL.BuildCPanel(cp)
+		cp:ClearControls() -- a panel is only ever one menu: building it again replaces the first
 		if fx() then fx().Header(cp) end
 		local cv = GetConVar("smarter_suspension_advanced")
 		local advanced = cv and cv:GetBool()
@@ -558,8 +559,7 @@ if CLIENT then
 	local buildPanel = TOOL.BuildCPanel
 	cvars.AddChangeCallback("smarter_suspension_advanced", function()
 		local cp = controlpanel and controlpanel.Get(MODE)
-		if not IsValid(cp) then return end
-		cp:ClearControls()
+		if not IsValid(cp) or not cp:GetInitialized() then return end -- not opened yet: the game builds it on opening
 		buildPanel(cp)
 	end, "SmarterSuspensionMenu")
 end

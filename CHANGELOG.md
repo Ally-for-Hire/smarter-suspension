@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **The menu no longer shows twice.** Changing "Show every setting" before the tool menu was first opened built the
+  menu once early and the game built it again on opening, stacking two copies (preview and all settings). A menu is now
+  built once, and building it again replaces it.
+
 ## 1.9.0
 
 - **Wheel mass is a slider in both menus.** It sits under Wheels: 0 keeps your masses, above 0 Build sets every wheel

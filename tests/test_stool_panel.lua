@@ -33,7 +33,8 @@ SmarterSuspensionFX = {
 	Motion = Mo, Header = rec("header"), Section = rec("section"), Button = rec("button"), Check = rec("check"),
 	Slider = rec("slider"), Knob = rec("knob"),
 }
-local panel = { ClearControls = function() log = {} end }
+-- like the game's ControlPanel: it is "initialized" once the game has filled it (spawnmenu.ActivateTool)
+local panel = { init = false, ClearControls = function() log = {} end, GetInitialized = function(self) return self.init end }
 controlpanel = { Get = function(mode) return mode == "smarter_suspension" and panel or nil end }
 
 dofile("lua/weapons/gmod_tool/stools/smarter_suspension.lua")
@@ -59,6 +60,8 @@ ok(TOOL.ClientConVar.wheel_ratio == "0", "wheel mass ratio starts off (keeps the
 
 -- simple
 log = {}
+-- the game opens the tool: it fills an empty panel once and marks it initialized
+panel.init = true
 TOOL.BuildCPanel(panel)
 local simple = of("slider")
 ok(#simple == 4 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
@@ -128,6 +131,22 @@ commands.smarter_suspension_knob(nil, nil, { "bias" })
 ok(cv.smarter_suspension_manual == "frequency bias", "opening two dropdowns lists both: " .. cv.smarter_suspension_manual)
 commands.smarter_suspension_knob(nil, nil, { "frequency" })
 ok(cv.smarter_suspension_manual == "bias", "closing one leaves the other: " .. cv.smarter_suspension_manual)
+
+-- One menu, never two stacked: the game fills a tool's panel once; our rebuild callback must not fill a panel the game has
+-- not filled yet (the game would then fill it again on top), and a second fill replaces the first.
+panel.init = false
+log = {}
+cv.smarter_suspension_advanced = 1
+callbacks.smarter_suspension_advanced()
+ok(#log == 0, "changing the setting before the menu is first opened builds nothing (the game builds it on opening)")
+panel.init = true
+TOOL.BuildCPanel(panel)
+TOOL.BuildCPanel(panel)
+ok(#of("header") == 1, "building the same panel twice leaves one header, got " .. #of("header"))
+ok(#of("button") == 2, "building the same panel twice leaves one Build and one Remove, got " .. #of("button"))
+cv.smarter_suspension_advanced = 0
+callbacks.smarter_suspension_advanced()
+ok(#of("header") == 1 and #of("button") == 2, "ticking the box on an open menu replaces it, not adds to it")
 
 print(("%d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end
