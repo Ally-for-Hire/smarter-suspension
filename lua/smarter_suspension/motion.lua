@@ -273,14 +273,117 @@ function M.metrics(veh, opts)
 	return out
 end
 
+-- How well a gun on this hull holds its aim: drives the hull over uneven ground (lumps and low rises, different under
+-- each side) with a hard turn and a hard stop on the way, and lets a gun drive that turns at most M.GUN_SLEW deg/s and
+-- sees the hull one tick late chase the tilt. Returns the RMS aim error in degrees, averaged over every direction the
+-- gun can face, and the RMS tilt rate in deg/s. veh.Iroll, veh.Ipitch: the hull's real inertia about its centre of mass
+-- (kg units^2); without them the wheel footprint's estimate is used. Checked against native drives of one tank over
+-- the same kind of ground: it ranks the settings as measured, close up to Firmness 50 and too harsh above it.
+M.GUN_SLEW = 10
+local ROAD_STEP, ROAD_LEN = 2, 2800
+local roads, roadCount = {}, 0
+local function gunRoad(r)
+	local key = floor(r + 0.5)
+	if roads[key] then return roads[key] end
+	if roadCount >= 16 then roads, roadCount = {}, 0 end
+	r = max(key, 2)
+	local n, scale, seed = floor(ROAD_LEN / ROAD_STEP), min(1, r / 30), 7
+	local function rnd() seed = (seed * 16807) % 2147483647 return seed / 2147483647 end
+	local out = {}
+	for side = 1, 2 do
+		local ground = {}
+		for i = 0, n do ground[i] = 0 end
+		local y = side == 1 and 150 or 400
+		while y < ROAD_LEN - 300 do -- rises 376 long
+			local slope = (2.5 + 3 * rnd()) * pi / 180 * scale
+			for i = floor((y - 188) / ROAD_STEP), floor((y + 188) / ROAD_STEP) do
+				if i >= 0 and i <= n then ground[i] = max(ground[i], (188 - abs(i * ROAD_STEP - y)) * slope) end
+			end
+			y = y + 420 + 260 * rnd()
+		end
+		y = side == 1 and 100 or 160
+		while y < ROAD_LEN - 100 do -- lumps 12 long
+			local h = (2 + 8 * rnd()) * scale
+			for i = floor((y - 6) / ROAD_STEP), floor((y + 6) / ROAD_STEP) do ground[i] = max(ground[i], h) end
+			y = y + 70 + 170 * rnd()
+		end
+		-- the wheel's centre rides over the ground's highest contact, not down into every gap
+		local path, reach = {}, floor(r / ROAD_STEP)
+		for i = 0, n do
+			local u = ground[i]
+			for k = -reach, reach do
+				local g = ground[i + k]
+				if g and g > 0 then u = max(u, g + sqrt(max(0, r * r - (k * ROAD_STEP) ^ 2)) - r) end
+			end
+			path[i] = u
+		end
+		out[side] = path
+	end
+	roads[key], roadCount = out, roadCount + 1
+	return out
+end
+
+function M.gun(veh)
+	local n, G, m = #veh.stations, M.G, veh.mass
+	local Ith, Iph, x0, x1 = M.inertia(veh)
+	Ith, Iph = max(veh.Ipitch or Ith, 1e-3), max(veh.Iroll or Iph, 1e-3)
+	local W, tick, sub, speed = M.moment(veh), 1 / 66, 8, 400
+	local h = tick / sub
+	local path, prev = {}, {}
+	for i, s in ipairs(veh.stations) do path[i], prev[i] = gunRoad(s.r or veh.radius or 20)[s.y > 0 and 2 or 1], 0 end
+	local z, th, ph, vz, vth, vph = 0, 0, 0, 0, 0, 0
+	local eth, eph, lth, lph = 0, 0, 0, 0 -- the gun's error now and as it saw it last tick
+	local slew = M.GUN_SLEW * pi / 180 * tick
+	local err, rate, count = 0, 0, floor(6 / tick)
+	for f = 1, count do
+		local t = f * tick
+		local aLat, aLong = M.HARD * G * ramp(t, 1.5, 2.8, 0.25), M.HARD * G * ramp(t, 4.2, 5.2, 0.25)
+		local oth, oph = th, ph
+		for q = 1, sub do
+			local at = speed * (t - tick + q * h) - x1
+			local Fz, Mth, Mph = 0, W * (G * th - aLong), W * (G * ph - aLat)
+			for i = 1, n do
+				local s = veh.stations[i]
+				local p = max(0, at + s.x) / ROAD_STEP
+				local k = floor(p)
+				local lo, hi = path[i][k] or 0, path[i][k + 1] or 0
+				local u = lo + (hi - lo) * (p - k)
+				local F = -s.k * (z + s.x * th + s.y * ph - u) - s.c * (vz + s.x * vth + s.y * vph - (u - prev[i]) / h)
+				prev[i] = u
+				F = max(F, -(s.m or m / n) * G) -- a wheel cannot pull on the ground
+				Fz, Mth, Mph = Fz + F, Mth + s.x * F, Mph + s.y * F
+			end
+			vz, vth, vph = vz + Fz / m * h, vth + Mth / Ith * h, vph + Mph / Iph * h
+			z, th, ph = z + vz * h, th + vth * h, ph + vph * h
+			if abs(th) > 0.5 then th, vth = th > 0 and 0.5 or -0.5, 0 end
+			if abs(ph) > 0.5 then ph, vph = ph > 0 and 0.5 or -0.5, 0 end
+		end
+		local dth, dph = th - oth, ph - oph
+		local gth, gph = max(-slew, min(slew, lth)), max(-slew, min(slew, lph))
+		lth, lph = eth, eph
+		eth, eph = eth + dth - gth, eph + dph - gph
+		err, rate = err + (eth * eth + eph * eph) / 2, rate + (dth * dth + dph * dph) / 2
+	end
+	return sqrt(err / count) * 180 / pi, sqrt(rate / count) / tick * 180 / pi
+end
+
+-- One number for how good a setup is, lower is better (sv_core.lua SS.Optimize): how far a gun on it wanders off its aim.
+-- The hard turn and stop in M.gun are what keep the springs from going too soft. Returns it, the metrics and the wander.
+function M.score(veh)
+	local mt, gun = M.metrics(veh, { bump = 12 }), M.gun(veh)
+	return (mt.tips and 100 or 0) + gun, mt, gun
+end
+
 -- Words for the numbers (shared by the menu, the HUD and the README art).
-function M.words(mt)
+M.GRIP = 0.907 -- the most grip any tyre gets in Garry's Mod, in g (measured: handling.lua)
+function M.words(mt, grip)
+	grip = grip or M.GRIP
 	local w = {}
 	w.freq = mt.freq < 2.2 and "SOFT" or (mt.freq <= 3.5 and "MEDIUM" or "FIRM")
 	w.lean = mt.tips and "TIPS OVER" or (mt.lean < 0.75 and "FLAT" or (mt.lean < 1.5 and "SOME LEAN" or "LEANS A LOT"))
 	w.dive = mt.tips and "TIPS OVER" or (mt.dive < 0.75 and "FLAT" or (mt.dive < 1.5 and "SOME DIVE" or "DIVES A LOT"))
-	-- a GMod wheel grips at about 1 g, so a vehicle that needs more than that to tip cannot be tipped by turning alone
-	w.tip = mt.tip == nil and "" or (mt.tip < 0.6 and "TOPPLES" or (mt.tip < 1.0 and "RISKY" or "STABLE"))
+	-- the tyres grip at most `grip` g, so a vehicle that needs more than that to tip cannot be tipped by turning alone
+	w.tip = mt.tip == nil and "" or (mt.tip < 0.6 and "TOPPLES" or (mt.tip < grip and "RISKY" or "STABLE"))
 	w.bounce = mt.bounces == 0 and "NO BOUNCE" or (mt.bounces == 1 and "ONE BOUNCE" or (mt.bounces .. " BOUNCES"))
 	return w
 end

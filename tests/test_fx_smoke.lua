@@ -18,6 +18,7 @@ Material = function() return {} end
 include = function(path) return dofile("lua/" .. path) end
 local VM = {}
 VM.__index = VM
+function VM:AngleEx() return {} end
 function VM:Dot(o) return self.x * o.x + self.y * o.y + self.z * o.z end
 function VM:Cross(o) return setmetatable({ x = self.y * o.z - self.z * o.y, y = self.z * o.x - self.x * o.z, z = self.x * o.y - self.y * o.x }, VM) end
 function VM:Length() return math.sqrt(self:Dot(self)) end
@@ -41,7 +42,7 @@ color_black = Color(0, 0, 0)
 local hooks = {}
 hook = { Add = function(ev, id, fn) hooks[ev .. "/" .. id] = fn end }
 -- advanced cases: the dropdowns these tests turn are open (closed ones would be worked out automatically)
-local convars = { manual = "frequency damping_ratio equal_stiffness bias override_constant override_damping", bump_height = 12, reduce_motion = 0, frequency = 1.5, damping_ratio = 0.7, equal_stiffness = 0, bias = 0,
+local convars = { show_motion = 0, manual = "frequency damping_ratio equal_stiffness bias override_constant override_damping", bump_height = 12, reduce_motion = 0, frequency = 1.5, damping_ratio = 0.7, equal_stiffness = 0, bias = 0,
 	override_constant = 0, override_damping = 0 }
 GetConVar = function(n)
 	local key = n:gsub("^smarter_suspension_", "")
@@ -53,7 +54,7 @@ GetConVar = function(n)
 	}
 end
 
-local fonts, schemeFonts = {}, { HudNumbers = true, HudNumbersGlow = true }
+local fonts, schemeFonts = {}, { Default = true, HudNumbers = true, HudNumbersGlow = true }
 local function needFont(f) assert(fonts[f] or schemeFonts[f], "'" .. tostring(f) .. "' isn't a valid font") end
 surface = stubtbl("surface.", { "SetDrawColor", "DrawRect", "DrawLine", "DrawOutlinedRect", "DrawPoly", "SetMaterial",
 	"DrawTexturedRect", "SetAlphaMultiplier", "PlaySound" })
@@ -68,13 +69,13 @@ draw = {
 	SimpleTextOutlined = function(s, f) needFont(f) return #tostring(s) * 8, 14 end,
 }
 render = stubtbl("render.", { "SetMaterial", "DrawBeam", "DrawQuadEasy", "DrawSprite", "StartBeam", "AddBeam", "EndBeam",
-	"SetColorMaterial", "DrawQuad", "DrawSphere", "MaterialOverride", "SetColorModulation", "SetBlend" })
+	"SetColorMaterial", "DrawQuad", "DrawSphere", "DrawWireframeSphere", "MaterialOverride", "SetColorModulation", "SetBlend" })
 cam = { IgnoreZ = stubfn("IgnoreZ") }
 halo = { Add = stubfn("halo.Add") }
 local panels = {}
 local function noop() end
 vgui = { Create = function()
-	local p = { SetTall = function(self, h) self.h = h end, GetTall = function(self) return self.h or 0 end, SetCursor = noop,
+	local p = { SetTooltip = function(self, t) self.tip = t end, SetPos = noop, SetSize = noop, SetTall = function(self, h) self.h = h end, GetTall = function(self) return self.h or 0 end, SetCursor = noop,
 		GetWide = function() return 330 end, GetParent = function() return nil end, IsHovered = function() return true end,
 		CursorPos = function() return 120, 10 end, MouseCapture = noop, InvalidateLayout = noop,
 		SetVisible = function(self, v) self.visible = v end }
@@ -107,6 +108,12 @@ function ent:SetAngles() end
 function ent:SetupBones() end
 function ent:SetNoDraw() end
 function ent:DrawModel() calls.DrawModel = calls.DrawModel + 1 end
+function ent:GetModelBounds() return Vector(-20, -20, -6), Vector(20, 20, 6) end
+function ent:EnableMatrix() calls.EnableMatrix = calls.EnableMatrix + 1 end
+local mt = { Rotate = function() end, Scale = function() end, Translate = function() end }
+Matrix = function() return setmetatable({}, { __index = mt }) end
+Angle = Angle or function() return {} end
+LocalToWorld = LocalToWorld or function(v, a, pos, ang) return pos, ang end
 function ent:Remove() calls.GhostRemoved = calls.GhostRemoved + 1 end
 IsValid = function(e) return e ~= nil and e ~= false end
 Entity = function(i) return setmetatable({ idx = i }, ent) end
@@ -172,7 +179,29 @@ local function runAll(FX, label)
 	assert(#FX.toasts == 0, label .. ": toasts should expire")
 	assert(#FX.pulses == 0, label .. ": pulses should expire")
 	-- Menu: header, preview painter, section bar.
+	local first = #panels
 	FX.Header({ AddItem = function() end })
+	assert(panels[first + 2].tip and panels[first + 3].tip, "the preview and its numbers explain themselves on hover")
+	-- the game's tooltip never wraps: every line must fit, and no word may be lost
+	for _, src in ipairs({ panels[first + 3].tip, ("word "):rep(90) }) do
+		local p = vgui.Create()
+		FX.Tip(p, src)
+		for line in p.tip:gmatch("[^\n]+") do assert(surface.GetTextSize(line) <= 380, "tooltip line too wide: " .. line) end
+		assert(p.tip:find("\n", 1, true) and select(2, p.tip:gsub("%S+", "")) == select(2, src:gsub("%S+", "")), "tooltip wraps and keeps every word")
+	end
+	-- Chinese has no spaces: it still wraps, loses nothing, and no line starts with closing punctuation
+	local zh, p = dofile("lua/smarter_suspension/lang/zh.lua"), vgui.Create()
+	for _, src in pairs(zh) do
+		FX.Tip(p, src)
+		for line in p.tip:gmatch("[^\n]+") do
+			assert(surface.GetTextSize(line) <= 380, "Chinese line too wide: " .. line)
+			for _, c in ipairs({ "，", "。", "、", "：", "；", "！", "？", "）", "”" }) do
+				assert(line:sub(1, #c) ~= c or src:sub(1, #c) == c, "a line starts with punctuation: " .. line)
+			end
+			assert(not line:find("（$") and not line:find("“$"), "a line ends with an opening mark: " .. line)
+		end
+		assert(p.tip:gsub("%s", "") == src:gsub("%s", ""), "Chinese wrapping lost text: " .. src)
+	end
 	FX.Section({ AddItem = function() end }, "01", "Ride")
 	for _, p in ipairs(panels) do if p.Paint then p.Paint(p, 330, 132) p.Paint(p, 330, 34) end end
 	-- Accessibility: every menu text colour pair passes WCAG AA (4.5:1); text is never tiny.
@@ -427,11 +456,69 @@ local function idleCost(FX)
 		out["render.DrawBeam"], out["surface.DrawRect"], out.DrawModel))
 end
 
+-- Generated wheels (only a baseplate picked) and the ghost hull. The hull box puts its front-right bottom corner at
+-- the screen centre (ToScreen here is x, y + the centre), so the Hull height gauge is what the crosshair is on.
+local function genChecks(FX)
+	local g = plan({ station(0, Vector(-80, -30, -10)), station(0, Vector(-30, -30, -10)), station(0, Vector(-80, -90, -10)),
+		station(0, Vector(-30, -90, -10)) })
+	for _, st in ipairs(g.stations) do st.r = 18 end
+	g.wheels = {}
+	g.gen = { model = "models/props_phx/normal_tire.mdl", n = 2, d = 36, w = 36, height = 22, gap = 2, row = 90, ground = -42, x0 = -100, x1 = 0, y0 = -60, y1 = 0, z0 = -20, z1 = 20 }
+	FX.SetView(g)
+	T = T + 1
+	local m0, q0, x0 = calls.DrawModel, calls["render.DrawQuad"], calls["render.DrawWireframeSphere"]
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	assert(calls.DrawModel - m0 == #g.stations, "generated: a ghost tyre per planned wheel, got " .. (calls.DrawModel - m0))
+	assert(calls["render.DrawWireframeSphere"] - x0 == #g.stations, "generated: each wheel shows its physics sphere")
+	assert(calls["render.DrawQuad"] - q0 == 2, "generated: the ground plate is drawn (both faces)")
+	local rig, n = FX.Rig()
+	local kinds = {}
+	for i = 1, n do kinds[rig[i].kind] = rig[i] end
+	assert(kinds.height and math.abs(kinds.height.a.z - (-20)) < 1e-9 and math.abs(kinds.height.b.z - (-42)) < 1e-9,
+		"generated: the Hull height gauge runs from the hull bottom to the ground")
+	assert(kinds.track and math.abs(kinds.track.a.z - (-42)) < 1e-9, "generated: the track gauge lies on the ground")
+	-- idle: springs and the two gauges (each a line and two end caps), nothing else
+	EYE_IDX = 99
+	local b0 = calls["render.DrawBeam"]
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	local want = #g.stations + 2 * 3 + 4 -- springs, two capped gauges, the ground plate's outline
+	assert(calls["render.DrawBeam"] - b0 == want, ("generated idle draws %d beams, got %d"):format(want, calls["render.DrawBeam"] - b0))
+	FX.DrawLabels(g)
+	assert(FX.cardSeg and FX.cardSeg.kind == "height", "generated: the crosshair on the gauge selects it")
+	local said = {}
+	local real = draw.SimpleText
+	draw.SimpleText = function(t, f, ...) said[#said + 1] = tostring(t) return real(t, f, ...) end
+	FX.cardA = 1
+	FX.DrawLabels(g)
+	draw.SimpleText = real
+	local text = table.concat(said, "|")
+	assert(text:find("HULL HEIGHT", 1, true) and not text:find("WHEEL 0", 1, true) and text:find("22", 1, true),
+		"generated: the gauge's card names it, without a wheel number, with its value: " .. text)
+	-- the ghost hull: twelve edges, labelled with the scene and its motion factor
+	convars.show_motion = 1
+	b0 = calls["render.DrawBeam"]
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	assert(calls["render.DrawBeam"] - b0 == want + 12, "ghost hull adds its twelve edges, got " .. (calls["render.DrawBeam"] - b0 - want))
+	assert(FX.motionLabel and FX.motionLabel.scene and FX.motionLabel.scene.exag, "ghost hull carries its scene label")
+	said = {}
+	draw.SimpleText = function(t, f, ...) said[#said + 1] = tostring(t) return real(t, f, ...) end
+	hooks["HUDPaint/SmarterSuspensionFX_World2D"]()
+	draw.SimpleText = real
+	text = table.concat(said, "|")
+	assert(text:find("MOTION x", 1, true), "ghost hull's enlarged motion is labelled in the world: " .. text)
+	convars.show_motion = 0
+	hooks["PostDrawTranslucentRenderables/SmarterSuspensionFX"](false, false)
+	assert(FX.motionLabel == nil, "ghost hull off: no label")
+	EYE_IDX = 3
+	print("generated wheels and ghost hull ok")
+end
+
 -- 1) scheme HUD fonts present, 2) absent (fallback fonts), 3) ghosts + sounds off
 local first = load()
 runAll(first, "scheme fonts")
+genChecks(first)
 idleCost(first)
-schemeFonts = {}
+schemeFonts = { Default = true }
 fonts = {}
 runAll(load(), "fallback fonts")
 convars.show_ghosts, convars.sounds = 0, 0

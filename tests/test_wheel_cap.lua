@@ -4,7 +4,9 @@ SERVER, CLIENT = true, false
 FCVAR_ARCHIVE, FCVAR_NOTIFY = 128, 256
 local cap = 2
 local made
-function CreateConVar(name, def, flags, help, lo, hi) made = { name = name, def = def, lo = lo, hi = hi }
+function CreateConVar(name, def, flags, help, lo, hi)
+	if name == "smarter_suspension_access" then return { GetInt = function() return 0 end } end
+	made = { name = name, def = def, lo = lo, hi = hi }
 	return { GetInt = function() return cap end } end
 util = { AddNetworkString = function() end }
 local notes = {}

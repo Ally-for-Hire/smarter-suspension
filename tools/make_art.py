@@ -178,7 +178,7 @@ def banner(fonts, path):
     c.text((80, 92), "SMARTER", 34, glow=True)
     c.text((76, 128), "SUSPENSION", 92, glow=True)
     c.line([(80, 248), (640, 248)], (160, 128, 40), 2)
-    c.text((80, 270), "A Garry's Mod tool. Place your wheels, click, deploy:", 24, WHITE, bold=False)
+    c.text((80, 270), "A Garry's Mod tool. Bring your wheels or let it make them:", 24, WHITE, bold=False)
     c.text((80, 304), "a level, damped suspension from your contraption's real masses.", 24, WHITE, bold=False)
     x = 80
     for tag in ("4 CONSTRAINTS PER WHEEL", "ADVDUPE2 SAFE", "NO CONTENT NEEDED"):
@@ -194,9 +194,9 @@ def steps(fonts, path):
     c = Canvas(1280, 340, fonts)
     c.text((640, 34), "HOW TO USE", 26, AMBER, anchor="ma", glow=True)
     cards = [
-        ("1", "BASEPLATE", [("key", "RMB")], "Right click the hull or baseplate.", "Parented props are ignored."),
-        ("2", "WHEELS", [("key", "LMB")], "Left click every wheel, 2 or more.", "Click again to deselect."),
-        ("3", "DEPLOY", [("key", "E"), ("text", "+"), ("key", "RMB")], "Builds the suspension.", "Hold E and right click."),
+        ("1", "YOUR VEHICLE", [("key", "RMB")], "Right click any part of it.", "No wheels? Shift + right click makes them."),
+        ("2", "LOOK", [("key", "LMB")], "The tool shows the wheels it found.", "Left click one to add it or leave it out."),
+        ("3", "BUILD", [("key", "RMB")], "Right click it again.", "Then unfreeze it: physgun, press R."),
     ]
     w, gap, x = 380, 30, 640 - (3 * 380 + 2 * 30) / 2
     for i, (num, title, keys, l1, l2) in enumerate(cards):
@@ -217,7 +217,7 @@ def steps(fonts, path):
                 c.text((kx + 8, 205), lab, 22, WHITE, anchor="lm")
                 kx += 30
         c.text((x + w / 2, 244), l1, 19, WHITE, anchor="ma", bold=False)
-        c.text((x + w / 2, 270), l2, 17, AMBER_DIM, anchor="ma", bold=False)
+        c.text((x + w / 2, 270), l2, 17, WHITE if "Shift" in l2 else AMBER_DIM, anchor="ma", bold=False)
         if i < 2:
             ax = x + w + gap / 2
             c.line([(ax - 6, 185), (ax + 6, 195), (ax - 6, 205)], AMBER, 3)
@@ -528,7 +528,7 @@ def save_gif(frames, durations, path, colors=128):
     print("wrote", os.path.relpath(path, ROOT), frames[0].size, len(frames), "frames,", os.path.getsize(path) // 1024, "KB")
 
 
-def preview_gif(fonts, path, case, only=None, foot="EXAMPLE TANK. SELECT WHEELS TO SEE YOURS"):
+def preview_gif(fonts, path, case, only=None, foot="EXAMPLE TANK UNTIL YOU PICK YOURS"):
     """The tool menu's motion preview, as players see it while tuning (only = one scene index)."""
     W, TAB, ANIM, ROW, FOOT = 440, 36, 200, 30, 34
     H = TAB + 8 + ANIM + 10 + 5 * ROW + FOOT
@@ -584,7 +584,7 @@ def banner_gif(fonts, path, case):
         c.text((80, 92), "SMARTER", 34, glow=True)
         c.text((76, 128), "SUSPENSION", 92, glow=True)
         c.line([(80, 248), (640, 248)], (160, 128, 40), 2)
-        c.text((80, 270), "A Garry's Mod tool. Place your wheels, click, deploy:", 24, WHITE, bold=False)
+        c.text((80, 270), "A Garry's Mod tool. Bring your wheels or let it make them:", 24, WHITE, bold=False)
         c.text((80, 304), "a level, damped suspension from your contraption's real masses.", 24, WHITE, bold=False)
         x = 80
         for tag in ("4 CONSTRAINTS PER WHEEL", "ADVDUPE2 SAFE", "NO CONTENT NEEDED"):

@@ -121,8 +121,10 @@ local function check(vname, cfg)
 	built = built + 1
 	ok(finite(plan.frequency) and plan.frequency > 0, label .. ": frequency sane " .. tostring(plan.frequency))
 	ok(finite(plan.springLength) and plan.springLength > 0, label .. ": spring length sane")
-	local seen = {}
-	for _, w in ipairs(plan.warnings) do
+	local seen, said = {}, {}
+	for _, w in ipairs(plan.warnings) do said[#said + 1] = w end
+	for _, w in ipairs(plan.notes) do said[#said + 1] = w end
+	for _, w in ipairs(said) do
 		ok(type(w) == "string" and #w > 15 and not seen[w], label .. ": warning is a unique sentence: " .. tostring(w))
 		seen[w] = true
 		if cfg.advanced == 0 then
@@ -132,7 +134,7 @@ local function check(vname, cfg)
 		end
 	end
 	-- the damper warning's advice must help: following "Set the Wheel mass slider" raises the damping share
-	for _, w in ipairs(plan.warnings) do
+	for _, w in ipairs(plan.notes) do
 		local share = w:match("can only take (%d+)%% of the damping")
 		if share and w:find("Set the Wheel mass slider", 1, true) then
 			local c2 = {}
@@ -140,7 +142,7 @@ local function check(vname, cfg)
 			c2.wheel_ratio = 2
 			local p2 = SS.Plan(b, ws, c2)
 			local after = 100
-			for _, w2 in ipairs(p2 and p2.warnings or {}) do after = tonumber(w2:match("can only take (%d+)%% of the damping")) or after end
+			for _, w2 in ipairs(p2 and p2.notes or {}) do after = tonumber(w2:match("can only take (%d+)%% of the damping")) or after end
 			ok(after > tonumber(share), ("%s: setting the slider to 2 helps (%s%% -> %s%%)"):format(label, share, after))
 		end
 	end

@@ -190,7 +190,7 @@ local axle = join("Axis", sWheels[1], plate, { LPos1 = Vector(-71, -53, -11), LP
 local track = join("Rope", sWheels[1], plate)
 local sp = SS.Plan(sHull, sWheels, { advanced = 0, firmness = 50 })
 local said = false
-for _, w in ipairs(sp.warnings) do said = said or w:find("replaces 1 wheel mount") ~= nil end
+for _, w in ipairs(sp.notes) do said = said or w:find("replaces 1 wheel mount") ~= nil end
 ok(sp.hullMounts == 1 and said and sp.hull[plate], "side plate: the plan finds the wheel's axle on it and says so")
 ok(SS.RemoveLinks(sWheels[1], sHull, true, nil, sp.hull) == 0 and not axle.removed, "car wheels keep their own axles")
 ok(SS.RemoveLinks(sWheels[1], sHull, false, nil, sp.hull) == 1 and axle.removed and not track.removed,
@@ -205,7 +205,7 @@ ok(SS.SpringMax == 50000 and SS.SpringCount(40000) == 1 and SS.SpringCount(50000
 local heavyHull, heavyWheels = ent(40000, Vector(0, 0, 0), 20), testbed()
 local hv = SS.Plan(heavyHull, heavyWheels, { advanced = 1, manual = "frequency", frequency = 3 })
 local hvSaid = false
-for _, w in ipairs(hv.warnings) do hvSaid = hvSaid or w:find("Springs at GMod's limit") ~= nil end
+for _, w in ipairs(hv.notes) do hvSaid = hvSaid or w:find("Springs at GMod's limit") ~= nil end
 local hvOk = hvSaid and hv.springLimited
 for _, st in ipairs(hv.stations) do
 	hvOk = hvOk and st.constant <= 500000 + 1e-6 and st.springs == 10
@@ -223,18 +223,19 @@ local tw = {}
 for _, p in ipairs({ { 58, -26 }, { -58, -26 }, { 58, 26 }, { -58, 26 } }) do tw[#tw + 1] = ent(240, Vector(p[1], p[2], -18), 36) end
 local tp = SS.Plan(tall, tw, { advanced = 0, firmness = 80 })
 local warned = false
-for _, w in ipairs(tp.warnings) do warned = warned or w:find("Firmness is at its limit") ~= nil end
+for _, w in ipairs(tp.notes) do warned = warned or w:find("Firmness is at its limit") ~= nil end
 ok(tp.frequency == Mo.SIMPLE.fmax and warned, "tall narrow build: firmness limit warning")
 
 -- weight well ahead of the wheels' middle: a hint that it will keep turning after the steering is released
+local function hasNote(p, s) for _, w in ipairs(p.notes) do if w:find(s, 1, true) then return true end end return false end
 local function hasWarn(p, s) for _, w in ipairs(p.warnings) do if w:find(s, 1, true) then return true end end return false end
-ok(not hasWarn(plan, "ahead of the middle of the wheels"), "testbed 5 (weight 4 behind) gets no turn hint")
+ok(not hasNote(plan, "ahead of the middle of the wheels"), "testbed 5 (weight 4 behind) gets no turn hint")
 local nose = {}
 for _, p in ipairs({ { 51, -41 }, { -21, -41 }, { -93, -41 }, { 51, 41 }, { -21, 41 }, { -93, 41 } }) do
 	nose[#nose + 1] = ent(100, Vector(p[1], p[2], -6), 21)
 end
 local np = SS.Plan(ent(1060, Vector(0, 0, 0), 20), nose, { advanced = 0, firmness = 50 })
-ok(hasWarn(np, "ahead of the middle of the wheels") and math.abs(np.weightAhead - 21) < 0.5, "weight 21 ahead gets the turn hint")
+ok(hasNote(np, "ahead of the middle of the wheels") and math.abs(np.weightAhead - 21) < 0.5, "weight 21 ahead gets the turn hint")
 ok(np.bias <= -0.5, ("weight ahead gets a strong rear bias: %g"):format(np.bias))
 
 -- Wheels setting ------------------------------------------------------------------------------------------------
@@ -250,7 +251,7 @@ ok(#links == 2 and #hubs == 2, "a centre-line wheel is left out")
 
 ok(SS.Plan(base, wheels, {}).axles == 1 and SS.Plan(base, wheels, {}).links == nil, "default: bearings, no links")
 local car = SS.Plan(base, wheels, { axles = 0 })
-ok(car.axles == 0 and hasWarn(car, "No axle bearings"), "car: no bearings, says so")
+ok(car.axles == 0 and hasNote(car, "No axle bearings"), "car: no bearings, says so")
 local lp = SS.Plan(base, wheels, { advanced = 0, axles = 2 })
 ok(lp.axles == 2 and #lp.links == 4, "linked survives simple mode")
 
@@ -297,9 +298,9 @@ for _, e in ipairs({ base, unpack(wheels) }) do
 	po.Wake = function() end
 end
 -- constraints a build makes: per wheel a bearing, two arm ropes, its springs (stiff wheels get several, each under
--- the phys_spring cap) and any limit ropes; plus the wheel links
+-- the phys_spring cap) and any limit ropes; plus the wheel links and the no-collides between wheels that can meet
 local function expected(p, links)
-	local n = links or 0
+	local n = (links or 0) + (p.nocollide and #(p.touching or {}) or 0)
 	for _, st in ipairs(p.stations) do
 		n = n + 3 + (st.springs or 1) + (st.upLimit and 1 or 0) + (st.droopLimit and 1 or 0)
 	end
@@ -371,8 +372,9 @@ local function ncPairs()
 	return n
 end
 local tpl = SS.Plan(tbase, tws, {})
-ok(#tpl.touching == 4 and #SS.Touching({ Vector(0, 0, 0), Vector(100, 0, 0) }, { 47.5, 47.5 }) == 0,
-	("touching: 4 neighbour pairs, 100 apart is clear (%d)"):format(#tpl.touching))
+ok(#tpl.touching == 4 and #SS.Touching({ Vector(0, 0, 0), Vector(100, 0, 0) }, { 47.5, 47.5 }) == 1
+	and #SS.Touching({ Vector(0, 0, 0), Vector(150, 0, 0) }, { 47.5, 47.5 }) == 0,
+	("touching: 4 neighbour pairs, 5 apart counts (can meet), a radius apart is clear (%d)"):format(#tpl.touching))
 settle() -- a quiet server: builds share one budget per tick
 SS.Build(nil, tbase, tws, { axles = 1 })
 ok(ncPairs() == 4, "tank build no-collides the 4 touching pairs")
@@ -519,9 +521,9 @@ local rb, rws = rig(24)
 local firstDone = false
 local rp = SS.Build(nil, rb, rws, { axles = 2 }, function() firstDone = true end)
 local partial = live(rws)
-SS.Build(nil, rb, rws, { axles = 1 })
+local rp2 = SS.Build(nil, rb, rws, { axles = 1 })
 settle()
-ok(rp.deferred and partial > 0 and not firstDone and live(rws) == 24 * 4,
+ok(rp.deferred and partial > 0 and not firstDone and live(rws) == expected(rp2),
 	("rebuild mid-build: the first never finishes, one clean suspension (%d after, %d mid-build)"):format(live(rws), partial))
 
 -- a wheel deleted mid-build: the build stops, takes off what it made and says why
@@ -535,6 +537,38 @@ settle()
 ok(why and why:find("removed while building", 1, true) and live(fws) == 0,
 	("prop deleted mid-build: stopped and cleaned up (%s, %d left)"):format(tostring(why), live(fws)))
 for k, fn in pairs(real) do constraint[k] = fn end
+
+-- A steep travel angle warns (its share of drive force lands on the spring); 20 degrees and under does not. No
+-- physics-step warning blames the hull's weight: the limit scales out of it.
+local function hasNote(p, needle)
+	for _, w in ipairs(p and p.notes or {}) do if w:find(needle, 1, true) then return true end end
+	return false
+end
+local steep = SS.Plan(base, wheels, cfg({ advanced = 0, firmness = 50, travel_angle = 45 }))
+local mild = SS.Plan(base, wheels, cfg({ advanced = 0, firmness = 50, travel_angle = 20 }))
+ok(hasNote(steep, "Travel angle 45 deg puts 71%"), "45 deg travel angle is noted with its share of drive force")
+ok(not hasNote(mild, "Travel angle"), "20 deg travel angle does not warn")
+-- wheels set far outside the plate (its weight spreads about 26 to each side) trip the roll limit at any weight
+local wide = {}
+for _, p in ipairs({ { -71, -130 }, { 4, -130 }, { 79, -130 }, { -71, 130 }, { 4, 130 }, { 79, 130 } }) do
+	wide[#wide + 1] = ent(100, Vector(p[1], p[2], -11), 21)
+end
+local qs = {}
+for _, m in ipairs({ 300, 1060, 4000 }) do
+	local light = ent(m, Vector(0, 0, 0), 20)
+	local lp = SS.Plan(light, wide, cfg({ advanced = 0, firmness = 100, wheel_ratio = 1 }))
+	ok(#lp.warnings == 0, m .. " kg: what the tool handled itself is not a warning")
+	ok(lp and hasNote(lp, "to stay stable in roll: the wheels sit 130 out to each side"), m .. " kg: wide wheels name the roll limit's real cause")
+	qs[#qs + 1] = lp and lp.stepScale and ("%.3f/%.3f"):format(lp.stepScale[1], lp.stepScale[2]) or "none"
+	ok(lp and not hasNote(lp, "More weight"), m .. " kg: no warning tells the player to add weight")
+	ok(lp and not (hasNote(lp, "to stay stable") and hasNote(lp, "can only take")), m .. " kg: no damping-cap warning next to the step guard's")
+end
+do -- light wheels hit their own damping cap first; once the step guard eases damping further, only its warning shows
+	local lp = SS.Plan(ent(1060, Vector(0, 0, 0), 20), wide, cfg({ advanced = 0, firmness = 100, wheel_ratio = 3 }))
+	ok(lp and lp.stepScale and lp.stepScale[2] < 1, "light wheels on the wide rig: the step guard eases damping")
+	ok(lp and hasNote(lp, "to stay stable") and not hasNote(lp, "can only take"), "light wheels: the stale damping-cap warning is not shown")
+end
+ok(qs[1] == qs[2], "the physics-step easing is the same at 300 and 1060 kg (" .. qs[1] .. " vs " .. qs[2] .. ")")
 
 print(("turret rig: offset gun %.2f Hz, centred %.2f Hz"):format(tur.frequency, centred.frequency))
 print(("%d checks, %d failures"):format(checks, fails))

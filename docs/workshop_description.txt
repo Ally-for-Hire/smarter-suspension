@@ -1,6 +1,6 @@
-[h1]Working tank and car suspension in three clicks.[/h1]
+[h1]Working tank and car suspension in two clicks. No wheels needed.[/h1]
 
-Put your wheels where you want them. Right click the baseplate, left click the wheels, hold E and right click. Done: every wheel gets a spring, a damper and an axle, tuned from your contraption's real weight, and the hull settles level at exactly the height you built it.
+Shift + right click your vehicle, then right click it again. Done: the tool makes the wheels, sized and spaced for your hull, and gives every one a spring, a damper and an axle tuned from your contraption's real weight, even with the hull frozen in midair. Unfreeze it and it settles level at exactly the height shown. Prefer your own wheels? Right click any part of your vehicle and the tool finds them; right click again and it suspends them where you put them.
 
 No more placing elastics one wheel at a time, guessing constants, and watching the hull sag or bounce.
 
@@ -12,11 +12,16 @@ Wheels picked, E + right click, and the tank drives off level:
 
 [h2]Why it rides better[/h2]
 [list]
+[*][b]It makes the wheels.[/b] Track length, wheels per side, wheel size and hull height, or leave them at 0 and it works them out from your hull. The wheels are Make Spherical-style spheres (cheap, smooth physics) ready for Tank Track Tool tracks, spaced to turn like a real track.
+[*][b]It tells you how it will handle.[/b] Grip in g, whether it can pivot, the step it can climb, and the tightest turn at 10 to 40 km/h, before you build.
+[*][b]Every setting shows in the world.[/b] Ghost wheels where they will go, the ground the hull will stand on, hull height and track as measured lines, and a see-through copy of your hull bumping, leaning and diving on your settings.
 [*][b]It weighs your build.[/b] Everything constrained to the baseplate counts. Each wheel's spring is sized for the load it really carries, so a heavy turret at the back does not tip the hull.
 [*][b]Ready for heavy, old-school physical tanks.[/b] A physical turret counts at the middle of its swing, so the hull sits level whichever way it points. Wheels axled to side plates or old arms are freed onto the new springs. One GMod Elastic tops out at 50000 of stiffness, so heavy wheels get several springs side by side and really are as firm as the HUD says.
 [*][b]It holds your ride height.[/b] Springs are preloaded, so the hull sits level where you built it instead of sagging.
 [*][b]Built to stay stable.[/b] Damping and stiffness stay below the point where Source physics starts jittering light wheels or a light hull, and the tool tells you when it had to hold back.
-[*][b]Three sliders.[/b] Firmness, Ride height and Travel angle. Tick [i]Show every setting[/i] and open just the settings you want (frequency, damping, bump stops and more): the rest stays automatic. Hover any setting for what it does.
+[*][b]One button for the best settings.[/b] Optimize suspension for baseplate tries the whole range on your vehicle and sets the menu for you.
+[*][b]Weight off centre, baseplate at an angle?[/b] It balances every wheel's load and lines the suspension up with the wheels.
+[*][b]A few sliders.[/b] Firmness, Ride height and Travel angle, plus the wheels it makes. Tick [i]Show every setting[/i] and open just the settings you want (frequency, damping, bump stops and more): the rest stays automatic. Hover any setting for what it does.
 [/list]
 
 [img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/compare.gif[/img]
@@ -37,21 +42,24 @@ The menu shows a live animation of [i]your[/i] vehicle on [i]your[/i] settings: 
 
 [h2]Made for multiplayer and build servers[/h2]
 [list]
-[*][b]Only stock GMod constraints[/b] (about 4 per wheel, a few more springs on heavy wheels), so AdvDupe2 dupes paste and drive [b]even on servers without this addon[/b], rotated pastes included.
-[*][b]Nothing runs after building.[/b] No scripted entities and no per-tick code: a finished suspension is only stock constraints, the same ones you can place by hand (each spring and rope counts as one entity on the server).
+[*][b]Only stock GMod constraints[/b] (about 4 per wheel, a no-collide between neighbours, and a few more springs on heavy wheels). With your own wheels, AdvDupe2 dupes paste and drive [b]even on servers without this addon[/b], rotated pastes included; generated wheels carry Make Spherical's dupe data, so they paste as spheres wherever Make Spherical or this addon is installed.
+[*][b]Nothing runs on the server after building.[/b] A finished suspension is only stock constraints, the same ones you can place by hand (each spring and rope counts as one entity on the server), and a generated wheel has no server-side per-tick code. Generated wheels count toward your prop limit.
 [*][b]Paced building.[/b] Constraint work is paced per server tick: a normal tank builds instantly, a 24-wheel monster takes a few ticks, and players building at once take turns.
-[*][b]No content to download.[/b] Lua only, under 200 KB. No dependencies.
-[*][b]Prop protection aware.[/b] Only works on props you own (CPPI), and everything it makes is undoable and counted under your constraints for cleanup.
-[*][b]Server owners:[/b] smarter_suspension_max_wheels (default 24, 0 = no limit) caps the wheels per build; smarter_suspension_max_springs (default 10) caps the springs side by side on one wheel.
+[*][b]No content to download.[/b] Lua only, under 450 KB. No dependencies.
+[*][b]Prop protection aware.[/b] Only works on props you may tool (your prop protection addon decides; without one, your own props), and everything it makes is undoable and counted under your constraints for cleanup.
+[*][b]Server owners:[/b] smarter_suspension_max_wheels (default 24, 0 = no limit) caps the wheels per build; smarter_suspension_max_springs (default 10) caps the springs side by side on one wheel. Restrict the tool with your admin mod (CAMI privilege "Smarter Suspension") or smarter_suspension_access (0 everyone, 1 admins, 2 superadmins).
+[*][b]English, Spanish (Español), Russian (Русский) and Simplified Chinese (简体中文).[/b] Follows your Garry's Mod language setting.
 [*]Works with any drive system that turns wheels: Wiremod, stock wheels, your own engines.
 [/list]
 
 [h2]How to use[/h2]
 [olist]
 [*]Find it under [b]Constraints > Smarter Suspension[/b] in the tool menu.
-[*]Right click the baseplate.
-[*]Left click each wheel.
-[*]Hold E and right click to build. Change a setting? Do the same again to rebuild.
+[*]Shift + right click your vehicle, any part of it (it can be frozen in midair).
+[*]Check the ghost wheels in the world; change Track length, Wheels per side, Wheel size or Hull height if you like.
+[*]Right click it again to build. Change a setting? Do the same again: the wheels are replaced.
+[*]Unfreeze it: hold the physgun, look at the hull and press R.
+[*]Using your own wheels instead: right click any part of your vehicle without Shift. The tool finds your wheels (left click one to add it or leave it out). Right click again to build.
 [/olist]
 
 [h2]Help and source[/h2]

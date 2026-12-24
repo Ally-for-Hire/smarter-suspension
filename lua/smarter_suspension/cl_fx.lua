@@ -60,6 +60,13 @@ local function snd(name, pitch, vol)
 	if IsValid(ply) then ply:EmitSound(name, 70, pitch or 100, vol or 0.5, CHAN_STATIC) end
 end
 
+-- Text: every string is translated (lang.lua) before it is measured or drawn, so layout fits the language shown.
+local Lang = include("smarter_suspension/lang.lua")
+local L, upper = Lang.L, Lang.upper
+FX.L = L
+local function simpleText(text, ...) return draw.SimpleText(L(text), ...) end
+local function textSize(text) return surface.GetTextSize(L(text)) end
+
 -- Fonts ---------------------------------------------------------------------------------------
 -- The client scheme's own HUD fonts (HudNumbers + glow) when present; otherwise our own.
 local function schemeFont(name, fallback)
@@ -114,12 +121,29 @@ local function box(x, y, w, h, a, col)
 end
 
 local function shadowText(text, font, x, y, col, ax, ay)
-	draw.SimpleText(text, font, x + 1, y + 1, ca(color_black, col.a * 0.7), ax, ay)
-	return draw.SimpleText(text, font, x, y, col, ax, ay)
+	simpleText(text, font, x + 1, y + 1, ca(color_black, col.a * 0.7), ax, ay)
+	return simpleText(text, font, x, y, col, ax, ay)
+end
+
+-- Chinese has no spaces: a line may break between any two of its characters, but not before closing punctuation or
+-- after an opening mark. Returns the pieces of one word that must stay whole.
+local STICKS, OPENS = {}, { ["（"] = true, ["“"] = true }
+for c in ("，。、：；！？）”"):gmatch("[\194-\244][\128-\191]*") do STICKS[c] = true end
+local function pieces(word)
+	if not word:find("[\227-\239]") then return { word } end
+	local out, last, lastWide = {}, nil, false
+	for c in word:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+		local wide = c:byte() >= 227
+		if last and (STICKS[c] or OPENS[last] or not (wide or lastWide or STICKS[last] or OPENS[c])) then out[#out] = out[#out] .. c
+		else out[#out + 1] = c end
+		last, lastWide = c, wide
+	end
+	return out
 end
 
 local wrapCache, wrapCount = {}, 0
 local function wrap(text, font, maxw)
+	text = L(text)
 	local key = font .. "\1" .. maxw .. "\1" .. text
 	local hit = wrapCache[key]
 	if hit then return hit end
@@ -127,12 +151,14 @@ local function wrap(text, font, maxw)
 	surface.SetFont(font)
 	local lines, cur = {}, ""
 	for word in string.gmatch(text, "%S+") do
-		local try = cur == "" and word or (cur .. " " .. word)
-		if surface.GetTextSize(try) > maxw and cur ~= "" then
-			lines[#lines + 1] = cur
-			cur = word
-		else
-			cur = try
+		for i, piece in ipairs(pieces(word)) do
+			local try = cur == "" and piece or (cur .. (i == 1 and " " or "") .. piece)
+			if surface.GetTextSize(try) > maxw and cur ~= "" then
+				lines[#lines + 1] = cur
+				cur = piece
+			else
+				cur = try
+			end
 		end
 	end
 	if cur ~= "" then lines[#lines + 1] = cur end
@@ -140,15 +166,18 @@ local function wrap(text, font, maxw)
 	return lines
 end
 
+-- Hover text. The game's tooltip never breaks a line, so a long one runs off the screen: break it here.
+function FX.Tip(p, text) p:SetTooltip(table.concat(wrap(text, "Default", 380), "\n")) end
+
 -- The HL2 "[ KEY ]" capsule.
 local function keyCap(x, cy, label, col)
 	surface.SetFont("SSHL_Key")
-	local tw, th = surface.GetTextSize(label)
+	local tw, th = textSize(label)
 	local w, h = tw + S(12), th + S(4)
 	draw.RoundedBox(4, x, cy - h / 2, w, h, ca(color_black, 150))
 	surface.SetDrawColor(col.r, col.g, col.b, col.a)
 	surface.DrawOutlinedRect(x, cy - h / 2, w, h, 1)
-	draw.SimpleText(label, "SSHL_Key", x + w / 2, cy, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	simpleText(label, "SSHL_Key", x + w / 2, cy, col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	return w
 end
 
@@ -178,6 +207,7 @@ end
 
 local function stepOf(v)
 	if not v.base or v.base == 0 then return 1 end
+	if v.gen and not v.error then return 3 end -- only a baseplate: the tool makes the wheels
 	if #(v.wheels or {}) < 2 or v.error then return 2 end
 	return 3
 end
@@ -282,7 +312,7 @@ local function drawMessage(now)
 	local a = mmin(outCubic(age / 0.2), mclamp((3 - age) / 0.6, 0, 1))
 	surface.SetAlphaMultiplier(a)
 	local cx, cy = ScrW() / 2, ScrH() * 0.27
-	draw.SimpleText("SUSPENSION ONLINE", "SSHL_MsgGlow", cx, cy, ca(AMBER, 200 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	simpleText("SUSPENSION ONLINE", "SSHL_MsgGlow", cx, cy, ca(AMBER, 200 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	shadowText("SUSPENSION ONLINE", "SSHL_Msg", cx, cy, AMBER, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 160)
 	local half = outCubic(age / 0.5) * S(170)
@@ -297,15 +327,15 @@ hook.Add("HUDPaint", "SmarterSuspensionFX", function()
 end)
 
 -- HUD: weapon-selection style steps, two HL2 stat boxes, hints ---------------------------------
-local STEPS = { "BASEPLATE", "WHEELS", "DEPLOY" }
+local STEPS = { "BASEPLATE", "WHEELS", "BUILD" }
 
 local function statBox(x, y, w, label, value, col)
 	local h = S(46)
 	box(x, y, w, h)
 	local num = tostring(value)
-	draw.SimpleText(num, FX.fNumGlow, x + S(10), y + h / 2 + S(1), ca(col, 110), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-	draw.SimpleText(num, FX.fNum, x + S(10), y + h / 2 + S(1), col, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-	draw.SimpleText(label, "SSHL_LabelSm", x + w - S(8), y + h - S(7), ca(col, 190), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
+	simpleText(num, FX.fNumGlow, x + S(10), y + h / 2 + S(1), ca(col, 110), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	simpleText(num, FX.fNum, x + S(10), y + h / 2 + S(1), col, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	simpleText(label, "SSHL_LabelSm", x + w - S(8), y + h - S(7), ca(col, 190), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM)
 end
 
 local function hintLine(y, parts, a)
@@ -314,10 +344,10 @@ local function hintLine(y, parts, a)
 	for _, p in ipairs(parts) do
 		if p[1] == "key" then
 			surface.SetFont("SSHL_Key")
-			w = w + surface.GetTextSize(p[2]) + S(12) + S(6)
+			w = w + textSize(p[2]) + S(12) + S(6)
 		else
 			surface.SetFont("SSHL_Text")
-			w = w + surface.GetTextSize(p[2]) + S(6)
+			w = w + textSize(p[2]) + S(6)
 		end
 	end
 	local x = ScrW() / 2 - w / 2
@@ -332,6 +362,12 @@ local function hintLine(y, parts, a)
 		end
 	end
 	surface.SetAlphaMultiplier(1)
+end
+
+-- the other way in, for a player who has not placed any wheels
+local function noWheels(y, a)
+	hintLine(y, { { "text", "No wheels?" }, { "key", "SHIFT" }, { "text", "+" }, { "key", "RMB" },
+		{ "text", "your vehicle: the tool makes them" } }, a)
 end
 
 function FX.DrawHUD(view)
@@ -356,8 +392,8 @@ function FX.DrawHUD(view)
 		box(x0, y, w, sh, cur and 200 or (done and 70 or nil), BOX)
 		if cur then draw.RoundedBox(6, x0, y, w, sh, ca(AMBER, 24)) end
 		local col = ca(AMBER, cur and 255 * pulseA or (done and 200 or 90))
-		draw.SimpleText(tostring(i), "SSHL_LabelSm", x0 + S(8), y + S(6), col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		draw.SimpleText(STEPS[i], "SSHL_Slot", x0 + w / 2, y + sh / 2 + S(1), col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		simpleText(tostring(i), "SSHL_LabelSm", x0 + S(8), y + S(6), col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		simpleText(STEPS[i], "SSHL_Slot", x0 + w / 2, y + sh / 2 + S(1), col, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		if done then
 			surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 220)
 			surface.DrawRect(x0 + w - S(14), y + S(10), S(6), S(6))
@@ -388,20 +424,24 @@ function FX.DrawHUD(view)
 		hy = hy + h + S(6)
 	end
 	if step == 1 then
-		hintLine(hy, { { "key", "RMB" }, { "text", "the baseplate (physical prop, not parented)" } }, open)
+		hintLine(hy, { { "key", "RMB" }, { "text", "your vehicle (any part of it)" } }, open)
+		noWheels(hy + S(36), open)
 	elseif step == 2 and not view.error then
 		hintLine(hy, { { "key", "LMB" }, { "text", "each wheel  (2 or more)" } }, open)
+		if #(view.wheels or {}) == 0 then noWheels(hy + S(36), open) end
 	elseif view.stations then
-		for _, w in ipairs(view.warnings or {}) do
+		local function message(w, col)
 			local lines = wrap(w, "SSHL_Text", S(420))
 			local h = #lines * S(18) + S(14)
 			box(ScrW() / 2 - S(220), hy, S(440), h)
 			for i, l in ipairs(lines) do
-				shadowText(l, "SSHL_Text", ScrW() / 2, hy + S(7) + (i - 1) * S(18), AMBER, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+				shadowText(l, "SSHL_Text", ScrW() / 2, hy + S(7) + (i - 1) * S(18), col, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 			end
 			hy = hy + h + S(5)
 		end
-		hintLine(hy, { { "key", "E" }, { "text", "+" }, { "key", "RMB" }, { "text", "deploy suspension" } }, open)
+		for _, w in ipairs(view.warnings or {}) do message(w, AMBER) end
+		if cvNum("show_notes", 0) ~= 0 then for _, w in ipairs(view.notes or {}) do message(w, WHITE) end end
+		hintLine(hy, { { "key", "RMB" }, { "text", view.gen and "again: make these wheels and build" or "again: build the suspension" } }, open)
 	end
 	surface.SetAlphaMultiplier(1)
 end
@@ -483,6 +523,9 @@ local KIND = {
 	axle = { name = "AXLE", col = BLUE, w = 2.0, mat = Material("effects/bluelaser1"), tile = 64, scroll = 0 },
 	link = { name = "WHEEL LINK", col = BLUE, w = 0.8, mat = false, tile = 96, scroll = 0 }, -- linked wheels: to the hub
 	travel = { name = "TRAVEL", col = WHITE, w = 0.55, mat = false, tile = 96, scroll = 0 },
+	-- generated wheels: settings that are distances, drawn as the distance itself (always shown, aim for the number)
+	height = { name = "HULL HEIGHT", col = WHITE, w = 0.55, mat = false, tile = 96, scroll = 0, whole = true },
+	track = { name = "TRACK", col = WHITE, w = 0.55, mat = false, tile = 96, scroll = 0, whole = true },
 }
 local ARM_STUB = 45
 local rig, rigN = {}, 0
@@ -511,7 +554,7 @@ local function buildRig(view, base)
 	for i, st in ipairs(view.stations) do
 		local c = base:LocalToWorld(st.cL)
 		local wheel = Entity(st.e)
-		local rad = IsValid(wheel) and wheel:BoundingRadius() or 20
+		local rad = st.r or (IsValid(wheel) and wheel:BoundingRadius()) or 20
 		local up, dn = st.ul or bump, st.dl or mmax(st.p or 0, 3)
 		stCenter[i] = c
 		addSeg(i, "spring", c, c + tW * springLen)
@@ -526,6 +569,16 @@ local function buildRig(view, base)
 		local a, b = view.stations[l[1]], view.stations[l[2]]
 		if a and b then addSeg(l[1], "link", base:LocalToWorld(a.cL), base:LocalToWorld(b.cL)).hub = l[2] end
 	end
+	local g = view.gen
+	if g then
+		local function P(x, y, z) return base:LocalToWorld(view.fwd * x + view.right * y + view.up * z) end
+		-- Hull height: the front corner of the hull straight down to the ground it will stand on
+		addSeg(0, "height", P(g.x1, g.y1, g.z0), P(g.x1, g.y1, g.ground))
+		-- Track: across the ground between the two rows' wheel centres, under the front wheels
+		local yc, half, xf = (g.y0 + g.y1) / 2, (g.y1 - g.y0) / 2 + g.gap + g.w / 2, -1e9
+		for _, st in ipairs(view.stations) do xf = mmax(xf, st.cL:Dot(view.fwd)) end
+		addSeg(0, "track", P(xf, yc - half, g.ground), P(xf, yc + half, g.ground))
+	end
 end
 
 local function drawRig(view, base, now)
@@ -534,7 +587,7 @@ local function drawRig(view, base, now)
 	local fW = dir(base, view.fwd):GetNormalized()
 	for idx = 1, rigN do
 		local s = rig[idx]
-		if s.kind == "spring" or s.st == hs or (s.kind == "link" and s.hub == hs) then -- everything else stays hidden until you aim at that wheel
+		if s.kind == "spring" or KIND[s.kind].whole or s.st == hs or (s.kind == "link" and s.hub == hs) then -- everything else stays hidden until you aim at that wheel
 			local def = KIND[s.kind]
 			if def.mat then render.SetMaterial(def.mat) else render.SetColorMaterial() end
 			local t0 = now * def.scroll
@@ -542,6 +595,10 @@ local function drawRig(view, base, now)
 			local isHov = idx == FX.hover
 			local col = isHov and WHITE or def.col
 			render.DrawBeam(s.a, s.b, bw(s.a, def.w * (isHov and 1.5 or 1)), t0, t1, ca(col, 255))
+			if KIND[s.kind].whole then -- end caps across the hull, so the gauge reads as a measured distance
+				render.DrawBeam(s.a - fW * 6, s.a + fW * 6, bw(s.a, 0.55), 0, 1, ca(col, 255))
+				render.DrawBeam(s.b - fW * 6, s.b + fW * 6, bw(s.b, 0.55), 0, 1, ca(col, 255))
+			end
 			if s.kind == "travel" then -- end caps; red where a real bump stop / droop rope exists
 				local st = view.stations[s.st]
 				render.DrawBeam(s.b - fW * 6, s.b + fW * 6, bw(s.b, 0.55), 0, 1, ca(st.ul and RED or col, 255))
@@ -562,17 +619,85 @@ local function drawRig(view, base, now)
 	end
 end
 
+-- Generated wheels: the wheels deploying will make, at their place: the tyre model they will wear (its look) and, as a
+-- wire sphere, the physics sphere that will touch the ground (wheel_shape.lua); and the ground the hull will stand on
+-- (Hull height is the gap between them).
+local Shape = include("smarter_suspension/wheel_shape.lua")
+local function drawGenerated(view, base)
+	local g = view.gen
+	local fW, rW, uW = dir(base, view.fwd):GetNormalized(), dir(base, view.right):GetNormalized(), dir(base, view.up):GetNormalized()
+	local ang = fW:AngleEx(uW)
+	local model = g.model ~= "" and g.model or Shape.MODELS[1]
+	for i, st in ipairs(view.stations) do
+		local pos = base:LocalToWorld(st.cL)
+		local col = FX.hoverStation == i and WHITE or AMBER
+		local e = ghostFor("gen" .. i, model)
+		if e then
+			if e.ssTurn == nil then
+				local mn, mx = e:GetModelBounds()
+				e.ssTurn = mn and Angle(Shape.turnFor((Shape.axleOf(mn, mx)))) or Angle(0, 0, 0)
+			end
+			local _, a = LocalToWorld(Vector(0, 0, 0), e.ssTurn, pos, ang)
+			e:SetPos(pos)
+			e:SetAngles(a)
+			e:SetupBones()
+			render.MaterialOverride(matGhost)
+			render.SetColorModulation(col.r / 255, col.g / 255, col.b / 255)
+			render.SetBlend(0.6)
+			e:DrawModel()
+			render.SetBlend(1)
+			render.SetColorModulation(1, 1, 1)
+			render.MaterialOverride(nil)
+		end
+		render.DrawWireframeSphere(pos, st.r, 16, 10, ca(col, 110), true)
+	end
+	-- the ground: a faint plate under the whole vehicle at the height the wheels will hold it
+	local yc, half = (g.y0 + g.y1) / 2, (g.y1 - g.y0) / 2 + g.gap + g.w + 8
+	local function P(x, y) return base:LocalToWorld(view.fwd * x + view.right * y + view.up * g.ground) end
+	local a, b, c, d = P(g.x0 - 8, yc - half), P(g.x1 + 8, yc - half), P(g.x1 + 8, yc + half), P(g.x0 - 8, yc + half)
+	render.SetColorMaterial()
+	render.DrawQuad(a, b, c, d, ca(AMBER, 14))
+	render.DrawQuad(d, c, b, a, ca(AMBER, 14))
+	for _, edge in ipairs({ { a, b }, { b, c }, { c, d }, { d, a } }) do
+		render.DrawBeam(edge[1], edge[2], bw(edge[1], 0.35), 0, 1, ca(AMBER, 90))
+	end
+	return fW, rW, uW
+end
+
+-- The ghost hull: a see-through copy of the hull box playing the menu's motion preview in place (bump, turn, brake),
+-- so the settings that are not distances (Firmness, damping, balance, Wheel mass) show what they do on the real
+-- vehicle. Each point moves by z + x * pitch + y * roll (motion.lua), enlarged by the scene's labelled factor.
+local function drawMotionHull(view, base)
+	local c, sc, fr = FX.CurrentFrame(RealTime())
+	if not (c and c.real and fr and c.hull) then FX.motionLabel = nil return end
+	local fW, rW, uW = dir(base, view.fwd):GetNormalized(), dir(base, view.right):GetNormalized(), dir(base, view.up):GetNormalized()
+	local com, hb, E = base:LocalToWorld(view.comL), c.hull, sc.exag
+	local function P(x, y, z) return com + fW * x + rW * y + uW * (z + E * (fr.z + x * fr.th + y * fr.ph)) end
+	local pts = {}
+	for i = 0, 7 do
+		pts[i] = P(i % 2 == 0 and hb.x0 or hb.x1, i % 4 < 2 and hb.y0 or hb.y1, i < 4 and hb.z0 or hb.z1)
+	end
+	local col = (fr.tip or 0) > 0.03 and RED or AMBER
+	render.SetColorMaterial()
+	for _, e in ipairs({ { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, { 0, 2 }, { 1, 3 }, { 4, 6 }, { 5, 7 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } }) do
+		render.DrawBeam(pts[e[1]], pts[e[2]], bw(pts[e[1]], 0.45), 0, 1, ca(col, 150))
+	end
+	FX.motionLabel = { pos = P((hb.x0 + hb.x1) / 2, (hb.y0 + hb.y1) / 2, hb.z1 + 6), scene = sc, tip = (fr.tip or 0) > 0.03 }
+end
+
 function FX.Rig() return rig, rigN end -- for the headless test
 
 function FX.DrawWorld(view)
 	local now = RealTime()
 	local base = Entity(view.base or 0)
+	if view.stations and view.gen and IsValid(base) then drawGenerated(view, base) end
 	if view.stations and IsValid(base) and cvBool("show_geometry") then
 		buildRig(view, base)
 		drawRig(view, base, now)
 	else
 		rigN = 0
 	end
+	if view.stations and IsValid(base) and cvBool("show_motion") then drawMotionHull(view, base) else FX.motionLabel = nil end
 end
 
 hook.Add("PostDrawTranslucentRenderables", "SmarterSuspensionFX", function(depth, sky)
@@ -595,6 +720,13 @@ local function distSeg(px, py, ax, ay, bx, by)
 end
 
 local function cardRows(view, s)
+	local g = view.gen
+	if s.kind == "height" and g then
+		return { { "ABOVE GROUND", ("%d"):format(g.height) }, { "WHEELS", ("%d a side"):format(g.n) } }
+	elseif s.kind == "track" and g then
+		return { { "TRACK", ("%d"):format(g.y1 - g.y0 + 2 * g.gap + g.w) }, { "GAP", ("%d"):format(g.gap) },
+			{ "WHEEL SIZE", ("%d"):format(g.d) } }
+	end
 	local st = view.stations[s.st]
 	if s.kind == "spring" then
 		return { { "STIFFNESS", ("%d"):format(st.k or 0) }, { "DAMPING", ("%d"):format(st.c or 0) },
@@ -621,7 +753,7 @@ function FX.DrawLabels(view)
 	local bestD, best = S(18), nil
 	for idx = 1, rigN do
 		local s = rig[idx]
-		if s.kind == "spring" or s.st == prev then -- hidden lines cannot be aimed at until their wheel is
+		if s.kind == "spring" or KIND[s.kind].whole or s.st == prev then -- hidden lines cannot be aimed at until their wheel is
 			local A, B = s.a:ToScreen(), s.hb:ToScreen()
 			if A.visible and B.visible then
 				local d = distSeg(cx, cy, A.x, A.y, B.x, B.y)
@@ -644,18 +776,19 @@ function FX.DrawLabels(view)
 	if st then FX.cardSeg = best and rig[best] or { st = st, kind = "spring" } end
 
 	local seg = FX.cardSeg
-	if (FX.cardA or 0) < 0.03 or not seg or not view.stations[seg.st] then return end
+	local whole = seg and KIND[seg.kind] and KIND[seg.kind].whole
+	if (FX.cardA or 0) < 0.03 or not seg or not (whole or view.stations[seg.st]) then return end
 	local rows = cardRows(view, seg)
 	local w, h = S(210), S(30) + #rows * S(15)
 	local x, y = cx + S(30), cy - h / 2
 	surface.SetAlphaMultiplier(FX.cardA)
 	box(x, y, w, h, 140)
-	draw.SimpleText(("WHEEL %d  -  %s"):format(seg.st, KIND[seg.kind].name), "SSHL_LabelSm", x + S(10), y + S(7),
+	simpleText(whole and KIND[seg.kind].name or ("WHEEL %d  -  %s"):format(seg.st, KIND[seg.kind].name), "SSHL_LabelSm", x + S(10), y + S(7),
 		ca(AMBER, 230), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 	for i, r in ipairs(rows) do
 		local ry = y + S(24) + (i - 1) * S(15)
-		draw.SimpleText(r[1], "SSHL_LabelSm", x + S(10), ry, ca(AMBER, 210), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-		draw.SimpleText(r[2], "SSHL_Label", x + w - S(10), ry, AMBER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+		simpleText(r[1], "SSHL_LabelSm", x + S(10), ry, ca(AMBER, 210), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+		simpleText(r[2], "SSHL_Label", x + w - S(10), ry, AMBER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 	end
 	surface.SetAlphaMultiplier(1)
 end
@@ -750,7 +883,7 @@ local function bracket2d(ent, col, label, now, key)
 			if sp.visible and (not labelY or sp.y < labelY) then labelX, labelY = sp.x, sp.y end
 		end
 	end
-	if labelY then draw.SimpleText(label, "SSHL_LabelSm", labelX + S(3), labelY - S(4), col, TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM) end
+	if labelY then simpleText(label, "SSHL_LabelSm", labelX + S(3), labelY - S(4), col, TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM) end
 end
 
 local function drawBrackets(view, now)
@@ -809,6 +942,16 @@ hook.Add("HUDPaint", "SmarterSuspensionFX_World2D", function()
 		local sp = FX.com:ToScreen()
 		if sp.visible then reticle2d(sp.x, sp.y, sizeAt(FX.com), ca(WHITE, 235)) end
 	end
+	local ml = FX.motionLabel -- the ghost hull's enlarged motion is always labelled, like the menu preview
+	if ml and toolActive() then
+		local sp = ml.pos:ToScreen()
+		if sp.visible then
+			shadowText(ml.tip and "ROLLING OVER" or ml.scene.tab, "SSHL_LabelSm", sp.x, sp.y - S(8), ml.tip and RED or AMBER,
+				TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+			shadowText(("MOTION x%d"):format(ml.scene.exag), "SSHL_LabelSm", sp.x, sp.y + S(6), ca(AMBER, 200),
+				TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM)
+		end
+	end
 	if toolActive() and cvBool("crosshair") then FX.DrawCrosshair(now) end
 end)
 
@@ -853,14 +996,14 @@ function FX.ToolScreen(w, h)
 	elseif v.error then
 		big, sub, col = "!", "CHECK HUD", RED
 	elseif step == 3 then
-		big, sub = "OK", "E + RMB TO DEPLOY"
+		big, sub = "OK", "RMB AGAIN TO BUILD"
 	end
-	draw.SimpleText("SMARTER SUSPENSION", "SSHL_ScrSub", w / 2, 24, ca(AMBER, 200), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	simpleText("SMARTER SUSPENSION", "SSHL_ScrSub", w / 2, 24, ca(AMBER, 200), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 90)
 	surface.DrawRect(16, 44, w - 32, 1)
 	local a = 0.8 + 0.2 * msin(now * 4)
-	draw.SimpleText(big, "SSHL_ScrBig", w / 2, h / 2 + 4, ca(col, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-	draw.SimpleText(sub, "SSHL_ScrSub", w / 2, h / 2 + 58, ca(col, 200), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	simpleText(big, "SSHL_ScrBig", w / 2, h / 2 + 4, ca(col, 255 * a), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	simpleText(sub, "SSHL_ScrSub", w / 2, h / 2 + 58, ca(col, 200), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	for i = 1, 3 do
 		local on = i <= step
 		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, on and (i == step and 255 * a or 255) or 50)
@@ -885,6 +1028,7 @@ FX.TEXT_PAIRS = { { MENU_TXT, MENU_BG }, { AMBER, MENU_BG }, { AMBER, MENU_ON },
 -- labelled factor per scene so settings stay comparable. Click a tab to hold that scene; click it again to cycle.
 local SSMath = include("smarter_suspension/math.lua")
 local Motion = include("smarter_suspension/motion.lua")
+local Handling = include("smarter_suspension/handling.lua")
 if CreateClientConVar then
 	CreateClientConVar("smarter_suspension_reduce_motion", "0", true, false, "Show the menu motion preview as still pictures", 0, 1)
 end
@@ -895,8 +1039,8 @@ local SCENES = {
 	{ kind = "brake", tab = "BRAKE", idle = "ROLLING", active = "HARD STOP", exag = 5 },
 }
 FX.motion = { scene = 1, pinned = false, t0 = 0 }
-local TAB_H, ANIM_H, ROW_H, FOOT_H = 32, 150, 26, 26
-FX.PREVIEW_H = TAB_H + 6 + ANIM_H + 8 + 5 * ROW_H + FOOT_H
+local TAB_H, ANIM_H, ROW_H, FOOT_H, TURN_H = 32, 150, 26, 26, 20
+FX.PREVIEW_H = TAB_H + 6 + ANIM_H + 8 + 8 * ROW_H + 4 + #Handling.SPEEDS * TURN_H + FOOT_H
 
 -- The selected vehicle in the model's frame: x forward, y right, z up, all from the sprung centre of mass. Wheel
 -- heights and radii are real, so big wheels, wheels above the hull or a hull slung low all draw and behave as built.
@@ -916,7 +1060,7 @@ local function vehicleFromView(v)
 	for i, s in ipairs(v.stations) do
 		local d = s.cL - v.comL
 		local st = { x = d:Dot(v.fwd), y = d:Dot(v.right), z = d:Dot(v.up), r = s.r or 20, k = s.k, c = s.c, m = s.m, wm = s.wm }
-		veh.stations[i] = st
+		if (s.m or 1) > 0 then veh.stations[#veh.stations + 1] = st end -- 0: held clear of the ground, carries nothing
 		hsum, rsum = hsum - st.z, rsum + st.r
 		x0, x1, y0, y1, zs = mmin(x0, st.x - st.r), mmax(x1, st.x + st.r), mmin(y0, st.y), mmax(y1, st.y), zs + st.z
 	end
@@ -992,7 +1136,12 @@ local function motionData()
 	local veh = real and vehicleFromView(v) or exampleVehicle()
 	local c = { key = key, at = now, veh = veh, real = real, bump = bump, frames = {}, peak = {} }
 	c.metrics = Motion.metrics(veh, { bump = bump })
-	c.words = Motion.words(c.metrics)
+	-- handling: grip, skid-steer, climbing, turns at speed (handling.lua); the tyres' friction comes from the server,
+	-- the example tank wears the generated wheels' jeeptire (1.337)
+	local car = real and (v.axles or 1) == 0
+	c.handling = Handling.analyse(veh, c.metrics, { mu = real and (v.mu or 0) > 0 and v.mu or 1.337, G = Motion.G })
+	c.hwords = Handling.words(c.handling, car)
+	c.words = Motion.words(c.metrics, c.handling.mu) -- RISKY: tips before the tyres slide
 	local _, _, x0, x1, y0, y1 = Motion.inertia(veh)
 	c.x0, c.x1, c.y0, c.y1, c.r = x0, x1, y0, y1, veh.radius or 20
 	local hb = veh.hull or { x0 = x0 - c.r, x1 = x1 + c.r, y0 = y0, y1 = y1, z0 = -0.5 * c.r, z1 = 0.5 * c.r }
@@ -1029,6 +1178,21 @@ local function motionData()
 	return c
 end
 FX.MotionData = motionData -- for the headless test
+
+-- The preview's clock, shared by the menu and the ghost hull in the world, so both play the same scene at the same
+-- moment: scenes cycle unless one is held (click its tab), Still pictures shows each scene's biggest moment.
+function FX.CurrentFrame(now)
+	local ms, c = FX.motion, motionData()
+	local still = cvNum("reduce_motion", 0) ~= 0
+	local F = c.frames[ms.scene]
+	local t = now - ms.t0
+	if not still and t > F.dur + 0.6 then
+		if not ms.pinned then ms.scene = ms.scene % #SCENES + 1 end
+		ms.t0, t = now, 0
+		F = c.frames[ms.scene]
+	end
+	return c, SCENES[ms.scene], F[still and c.peak[ms.scene] or mmin(#F, mfloor(t * Motion.FPS) + 1)], t, F, still
+end
 
 -- Drawing helpers (no allocation) --------------------------------------------------------------------
 local function mix(a, b, t, alpha)
@@ -1230,17 +1394,7 @@ local function paintPreview(self, w, h)
 	draw.RoundedBox(6, 0, 0, w, h, MENU_BG)
 	surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 90)
 	surface.DrawOutlinedRect(0, 0, w, h, 1)
-	local c = motionData()
-	local still = cvNum("reduce_motion", 0) ~= 0
-	local F = c.frames[ms.scene]
-	local t = now - ms.t0
-	if not still and t > F.dur + 0.6 then
-		if not ms.pinned then ms.scene = ms.scene % #SCENES + 1 end
-		ms.t0, t = now, 0
-		F = c.frames[ms.scene]
-	end
-	local sc = SCENES[ms.scene]
-	local fr = F[still and c.peak[ms.scene] or mmin(#F, mfloor(t * Motion.FPS) + 1)]
+	local c, sc, fr, t, F, still = FX.CurrentFrame(now)
 
 	-- scene tabs, HEV weapon-slot style
 	local tw = (w - 12) / #SCENES
@@ -1249,7 +1403,7 @@ local function paintPreview(self, w, h)
 		draw.RoundedBox(4, tx + 2, 5, tw - 4, TAB_H - 6, act and AMBER or MENU_BG)
 		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, act and 255 or 120)
 		surface.DrawOutlinedRect(tx + 2, 5, tw - 4, TAB_H - 6, 1)
-		draw.SimpleText(s2.tab, "SSHL_MenuSub", tx + tw / 2, 5 + (TAB_H - 6) / 2, act and MENU_BG or MENU_TXT, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		simpleText(s2.tab, "SSHL_MenuSub", tx + tw / 2, 5 + (TAB_H - 6) / 2, act and MENU_BG or MENU_TXT, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 		if act and (ms.pinned or still) then -- held: a pause mark
 			surface.SetDrawColor(MENU_BG.r, MENU_BG.g, MENU_BG.b, 255)
 			surface.DrawRect(tx + tw - 20, 11, 3, TAB_H - 18)
@@ -1264,9 +1418,9 @@ local function paintPreview(self, w, h)
 	if sc.kind == "turn" then drawRear(c, fr, sc.exag, X, Y, W, H) else drawSide(c, fr, sc.exag, X, Y, W, H) end
 	local live = sc.active and fr.a > 0.05
 	local rolling = (fr.tip or 0) > 0.03
-	draw.SimpleText(rolling and "ROLLING OVER" or (live and sc.active or sc.idle), "SSHL_MenuNote", X + 8, Y + 6,
+	simpleText(rolling and "ROLLING OVER" or (live and sc.active or sc.idle), "SSHL_MenuNote", X + 8, Y + 6,
 		rolling and RED or (live and AMBER or MENU_TXT), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-	draw.SimpleText(("MOTION x%d"):format(sc.exag), "SSHL_MenuNote", X + W - 8, Y + 6, MENU_TXT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+	simpleText(("MOTION x%d"):format(sc.exag), "SSHL_MenuNote", X + W - 8, Y + 6, MENU_TXT, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 	if not still then
 		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 160)
 		surface.DrawRect(X + 1, Y + H - 3, (W - 2) * mclamp(t / F.dur, 0, 1), 2)
@@ -1281,6 +1435,9 @@ local function paintPreview(self, w, h)
 		{ "LEAN", tips and "--" or ("%.1f\194\176"):format(m.lean), wd.lean, sc.kind == "turn" },
 		{ "DIVE", tips and "--" or ("%.1f\194\176"):format(m.dive), wd.dive, sc.kind == "brake" },
 		{ "TIPS AT", ("%.1f g"):format(m.tip), wd.tip, sc.kind ~= "bump" and m.tip < 1 },
+		{ "GRIP", ("%.2f g"):format(c.handling.corner), c.hwords.corner, sc.kind ~= "bump" },
+		{ "STEERING", c.hwords.steer == "STEERED" and "--" or ("%.1f"):format(c.handling.steer), c.hwords.steer, sc.kind == "turn" },
+		{ "CLIMBS", ("%d u"):format(c.handling.climb), c.hwords.climb, sc.kind == "bump" },
 	}
 	local ry = Y + H + 6
 	for _, row in ipairs(rows) do
@@ -1288,15 +1445,27 @@ local function paintPreview(self, w, h)
 		draw.RoundedBox(4, 6, ry, w - 12, ROW_H - 3, on and MENU_ON or MENU_BG)
 		if on then surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 255) surface.DrawRect(6, ry + 4, 3, ROW_H - 11) end
 		local cy = ry + (ROW_H - 3) / 2
-		local bad = row[3] == "TIPS OVER" or row[3] == "TOPPLES" or row[3] == "RISKY"
-		draw.SimpleText(row[1], "SSHL_MenuSub", 16, cy, MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		draw.SimpleText(row[2], "SSHL_MenuSub", 112, cy, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) -- own column: never touches the word
-		draw.SimpleText(row[3], "SSHL_MenuSub", w - 14, cy, bad and RED or AMBER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+		local bad = row[3] == "TIPS OVER" or row[3] == "TOPPLES" or row[3] == "RISKY" or row[3] == "TIPS FIRST"
+			or row[3] == "WON'T PIVOT"
+		simpleText(row[1], "SSHL_MenuSub", 16, cy, MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		simpleText(row[2], "SSHL_MenuSub", 112, cy, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) -- own column: never touches the word
+		simpleText(row[3], "SSHL_MenuSub", w - 14, cy, bad and RED or AMBER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
 		ry = ry + ROW_H
 	end
+	-- the tightest turn at each speed before it slides (or tips), in units
+	ry = ry + 4
+	for _, tr in ipairs(c.handling.turns) do
+		local cy = ry + TURN_H / 2
+		simpleText(("AT %d KM/H"):format(tr.kmh), "SSHL_MenuNote", 16, cy, MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		simpleText(("RADIUS %d u"):format(tr.radius), "SSHL_MenuNote", 112, cy, sc.kind == "turn" and AMBER or MENU_TXT,
+			TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		simpleText(c.hwords.turn, "SSHL_MenuNote", w - 14, cy, c.handling.slidesFirst and MENU_TXT or RED, TEXT_ALIGN_RIGHT,
+			TEXT_ALIGN_CENTER)
+		ry = ry + TURN_H
+	end
 	local foot = c.real and ("YOUR VEHICLE: %d WHEELS, %d KG"):format(#c.veh.stations, c.veh.mass)
-		or "EXAMPLE TANK. SELECT WHEELS TO SEE YOURS"
-	draw.SimpleText(foot, "SSHL_MenuNote", w / 2, h - FOOT_H / 2 - 2, MENU_TXT, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		or "EXAMPLE TANK UNTIL YOU PICK YOURS"
+	simpleText(foot, "SSHL_MenuNote", w / 2, h - FOOT_H / 2 - 2, MENU_TXT, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 end
 
 function FX.Header(cp)
@@ -1304,7 +1473,7 @@ function FX.Header(cp)
 	head:SetTall(40)
 	head.Paint = function(_, w, h)
 		draw.RoundedBox(6, 0, 0, w, h, MENU_BG)
-		draw.SimpleText("SMARTER SUSPENSION", "SSHL_MenuTitle", 12, h / 2, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		simpleText("SMARTER SUSPENSION", "SSHL_MenuTitle", 12, h / 2, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 90)
 		surface.DrawOutlinedRect(0, 0, w, h, 1)
 	end
@@ -1322,6 +1491,19 @@ function FX.Header(cp)
 		if ms.pinned and ms.scene == i then ms.pinned = false else ms.pinned, ms.scene, ms.t0 = true, i, RealTime() end
 		snd("common/wpn_moveselect", 100, 0.3)
 	end
+	-- the readout explains itself on hover; its own panel, so the tooltip never covers the animation or the tabs
+	local rows = vgui.Create("DPanel", prev)
+	rows.Paint = function() end
+	FX.Tip(prev, "Your settings, played on your vehicle. Click a tab to hold one scene, again to play all three.")
+	FX.Tip(rows, "SPRINGS: how fast the hull bounces. SETTLES: how long a bounce takes to die out. LEAN and DIVE: how far it tilts "
+		.. "in a hard turn and a hard stop. TIPS AT: the push, in g, that rolls it over. GRIP: the hardest turn "
+		.. "the tyres hold. STEERING: how easily it turns on the spot; 1 or more pivots. CLIMBS: the highest step it "
+		.. "drives up. RADIUS: the tightest turn at that speed. u = game units, one inch each.")
+	function prev:PerformLayout(w, h)
+		local top = TAB_H + 4 + ANIM_H
+		rows:SetPos(0, top)
+		rows:SetSize(w or self:GetWide(), (h or self:GetTall()) - top)
+	end
 	cp:AddItem(prev)
 	FX.previewPanel = prev
 end
@@ -1331,8 +1513,8 @@ function FX.Section(cp, tag, title)
 	p:SetTall(28)
 	p.Paint = function(_, w, h)
 		draw.RoundedBox(4, 0, 2, w, h - 4, MENU_BG)
-		draw.SimpleText(tag, "SSHL_MenuSub", 10, h / 2, ca(AMBER, 230), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		draw.SimpleText(string.upper(title), "SSHL_MenuSub", 36, h / 2, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		simpleText(tag, "SSHL_MenuSub", 10, h / 2, ca(AMBER, 230), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		simpleText(upper(L(title)), "SSHL_MenuSub", 36, h / 2, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 	end
 	cp:AddItem(p)
 	return p
@@ -1369,7 +1551,7 @@ function FX.Button(cp, label, cmd, primary)
 		local hov = hoverOf(self)
 		self.flash = mmax(0, self.flash - FrameTime() * 4)
 		hevBox(w, h, hov, (primary and 34 or 0) + hov * 26 + self.flash * 90)
-		draw.SimpleText(string.upper(label), "SSHL_MenuSub", w / 2, h / 2, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		simpleText(upper(L(label)), "SSHL_MenuSub", w / 2, h / 2, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 	cp:AddItem(p)
 	return p
@@ -1412,7 +1594,7 @@ function FX.Check(cp, label, cvar, value)
 		end
 		local col = hov > 0.5 and WHITE or MENU_TXT
 		for i, l in ipairs(wrap(label, "SSHL_MenuSub", w - 46)) do
-			draw.SimpleText(l, "SSHL_MenuSub", 34, 6 + (i - 1) * 21, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+			simpleText(l, "SSHL_MenuSub", 34, 6 + (i - 1) * 21, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 		end
 	end
 	cp:AddItem(p)
@@ -1459,8 +1641,8 @@ function FX.Knob(cp, name, label)
 		draw.NoTexture()
 		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, open and 255 or 150)
 		surface.DrawPoly(tri)
-		draw.SimpleText(string.upper(label), "SSHL_MenuSub", 30, cy, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		draw.SimpleText(open and "SET" or "AUTO", "SSHL_MenuNote", w - 10, cy, open and AMBER or ca(AMBER, 110),
+		simpleText(upper(L(label)), "SSHL_MenuSub", 30, cy, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		simpleText(open and "SET" or "AUTO", "SSHL_MenuNote", w - 10, cy, open and AMBER or ca(AMBER, 110),
 			TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
 	end
 	cp:AddItem(p)
@@ -1505,11 +1687,11 @@ function FX.Slider(cp, label, cvar, lo, hi, dec, describe)
 		local hov = hoverOf(self)
 		hevBox(w, h, hov)
 		local v = get()
-		if not bare then draw.SimpleText(label, "SSHL_MenuSub", 10, 6, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP) end
-		draw.SimpleText(("%." .. (dec or 0) .. "f"):format(v), "SSHL_MenuSub", w - 10, 6, AMBER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+		if not bare then simpleText(label, "SSHL_MenuSub", 10, 6, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP) end
+		simpleText(("%." .. (dec or 0) .. "f"):format(v), "SSHL_MenuSub", w - 10, 6, AMBER, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
 		if describe then
 			local text = describe(v)
-			if text then draw.SimpleText(text, "SSHL_MenuNote", 10, bare and 8 or 28, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP) end
+			if text then simpleText(text, "SSHL_MenuNote", 10, bare and 8 or 28, AMBER, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP) end
 		end
 		local frac = hi > lo and mclamp((v - lo) / (hi - lo), 0, 1) or 0
 		local gap = 2

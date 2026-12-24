@@ -1,3 +1,4 @@
+-- Loaded on both realms by lua/autorun/smarter_suspension.lua.
 -- Two copies of Smarter Suspension at once (the Workshop item and a folder in garrysmod/addons, such as a dev checkout
 -- or the GitHub zip) mix their files: each file comes from whichever copy the engine picks. Say so once, with the fix.
 local WSID = "3849234832"

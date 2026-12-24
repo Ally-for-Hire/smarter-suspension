@@ -17,6 +17,12 @@ local SS = SmarterSuspension or {}
 SmarterSuspension = SS
 local SSMath = include("smarter_suspension/math.lua")
 local SSMotion = include("smarter_suspension/motion.lua")
+local SSLayout = include("smarter_suspension/layout.lua")
+local SSShape = include("smarter_suspension/wheel_shape.lua")
+local SSHandling = include("smarter_suspension/handling.lua")
+-- Generated wheels' surface. Grip = 0.907 x min(tyre x ground, 1) (handling.lua, measured): jeeptire (1.337) on any
+-- ground of 0.75 or more already grips the most a tyre can, and on slippery ground it beats rubber.
+SS.WHEEL_MATERIAL = "jeeptire"
 SS.Math = SSMath
 
 local IsValid, Vector, Angle = IsValid, Vector, Angle
@@ -268,6 +274,7 @@ SS.Knobs = {
 	{ "override_constant", auto = { override_constant = 0 } }, { "override_damping", auto = { override_damping = 0 } },
 	{ "override_preload", auto = { override_preload = -1 } },
 	{ "direction", auto = { flip_front = 0, swap_axes = 0 } }, { "nocollide", auto = { nocollide = 1 } },
+	{ "gen_gap", auto = { gen_gap = 2 } }, { "gen_row", auto = { gen_row = 0 } },
 }
 -- Returns the settings to build with and the set of automatic knobs (nil: every value as given).
 function SS.Effective(cfg)
@@ -286,13 +293,22 @@ function SS.Effective(cfg)
 	return out, auto
 end
 
--- Builds the full plan without touching anything. Returns plan or nil, reason.
--- Degrees between a wheel's own rolling axis and the axle line (nil if it has no clear axis).
+-- A surface property's friction (scripts/surfaceproperties.txt), or nil when the game cannot say.
+function SS.SurfaceFriction(mat)
+	if not (mat and util and util.GetSurfaceIndex and util.GetSurfaceData) then return nil end
+	local data = util.GetSurfaceData(util.GetSurfaceIndex(mat))
+	return data and tonumber(data.friction)
+end
+
+-- Builds the full plan without touching anything. Returns plan or nil, reason. opts (optional): exclude = set of
+-- entities that are not part of the hull (old generated wheels about to go), frame = { forward, up, right } to use
+-- instead of finding it from the wheel layout (generated wheels know the hull's own).
+-- A wheel's own rolling axis in world space (nil if it has no clear axis, like a sphere).
 -- The rolling axis is the principal axis whose moment of inertia stands out from the other two
 -- (the symmetry axis of a disc, tyre or cylinder). A wheel that is off the axle fights the bearing
 -- as soon as it is driven, while looking perfectly calm at rest.
-local function axisError(wheel, axleW)
-	local ok, deg = pcall(function()
+local function rollAxis(wheel)
+	local ok, axis = pcall(function()
 		local I = wheel:GetPhysicsObject():GetInertia()
 		local m = { I.x, I.y, I.z }
 		local best, bestGap = nil, 0
@@ -304,21 +320,133 @@ local function axisError(wheel, axleW)
 		if not best or bestGap < 0.15 then return nil end
 		local local_axis = best == 1 and Vector(1, 0, 0) or (best == 2 and Vector(0, 1, 0) or Vector(0, 0, 1))
 		local axisW = wheel:LocalToWorld(local_axis) - wheel:GetPos()
-		return math.deg(math.acos(math.min(1, math.abs(axisW:GetNormalized():Dot(axleW)))))
+		return axisW:GetNormalized()
 	end)
-	return ok and deg or nil
+	return ok and axis or nil
 end
 
--- Wheel pairs whose bounding spheres touch, with 1 unit to spare for suspension travel, as index pairs { {i, j}, ... }.
+-- Degrees between a wheel's rolling axis and the axle line (nil if it has no clear axis).
+local function axisError(wheel, axleW)
+	local axis = rollAxis(wheel)
+	return axis and math.deg(math.acos(math_min(1, math_abs(axis:Dot(axleW)))))
+end
+
+-- Do the wheels stand in two straight rows along dir (base-local, level)? Returns the largest distance from a wheel to
+-- its row, or nil when a side has fewer than two wheels.
+local function rowError(centersL, dir, up)
+	local side = dir:Cross(up)
+	local lo, hi = math.huge, -math.huge
+	for _, c in ipairs(centersL) do local y = c:Dot(side) lo, hi = math_min(lo, y), math_max(hi, y) end
+	local nlo, nhi, err = 0, 0, 0
+	for _, c in ipairs(centersL) do
+		local y = c:Dot(side)
+		if y - lo < hi - y then nlo, err = nlo + 1, math_max(err, y - lo) else nhi, err = nhi + 1, math_max(err, hi - y) end
+	end
+	if nlo < 2 or nhi < 2 then return nil end
+	return err
+end
+
+-- The baseplate may be tilted, turned or placed anywhere against the wheels, so SS.Frame's axes (the baseplate's own)
+-- are only the first guess. Here the wheels correct them:
+--   up: square to the ground the wheels stand on, when their lowest points share a plane more than 2 degrees off;
+--   right: along the axles, when every wheel that has a rolling axis agrees on one more than 2 degrees off; wheels
+--   without one (spheres) give it by their two straight rows, when the baseplate's axes do not line up with those.
+-- A square build keeps the baseplate's exact axes. keepForward: the player set the direction by hand.
+function SS.Align(base, wheels, centersL, radii, fwd, up, right, keepForward)
+	local n, rsum = #centersL, 0
+	for _, r in ipairs(radii) do rsum = rsum + r end
+	local up0, tilted = up, false
+	if n >= 3 then
+		local u = up
+		for _ = 1, 4 do -- the lowest points move a little as the plane tilts
+			local mx, my, mz = 0, 0, 0
+			local P = {}
+			for i, c in ipairs(centersL) do
+				local p = c - u * radii[i]
+				P[i] = { p:Dot(fwd), p:Dot(right), p:Dot(up0) }
+				mx, my, mz = mx + P[i][1] / n, my + P[i][2] / n, mz + P[i][3] / n
+			end
+			local xx, xy, yy, xz, yz = 0, 0, 0, 0, 0
+			for _, p in ipairs(P) do
+				local x, y, z = p[1] - mx, p[2] - my, p[3] - mz
+				xx, xy, yy, xz, yz = xx + x * x, xy + x * y, yy + y * y, xz + x * z, yz + y * z
+			end
+			local det = xx * yy - xy * xy
+			if det < 1e-3 * (xx + yy) ^ 2 then u = up0 break end -- all in one line: no plane
+			local a, b = (xz * yy - yz * xy) / det, (yz * xx - xz * xy) / det
+			local worst = 0
+			for _, p in ipairs(P) do worst = math_max(worst, math_abs(p[3] - mz - a * (p[1] - mx) - b * (p[2] - my))) end
+			if worst > math_max(1, 0.1 * rsum / n) then u = up0 break end -- not one plane (raised wheels, rough build)
+			u = (up0 - fwd * a - right * b):GetNormalized()
+		end
+		if u:Dot(up0) < math_cos(math_rad(2)) then up, tilted = u, true end
+	end
+
+	local axle
+	if not keepForward then
+		local sum, axes = nil, {}
+		for _, w in ipairs(wheels) do
+			local a = rollAxis(w)
+			if a then
+				a = localDir(base, a)
+				a = a - up * a:Dot(up)
+				if a:Length() > 0.5 then
+					a = a:GetNormalized()
+					if sum and a:Dot(sum) < 0 then a = -a end
+					sum = sum and sum + a or a
+					axes[#axes + 1] = a
+				end
+			end
+		end
+		if #axes >= 2 then
+			axle = sum:GetNormalized()
+			for _, a in ipairs(axes) do if a:Dot(axle) < math_cos(math_rad(6)) then axle = nil break end end
+		end
+		if not axle and #axes == 0 and n >= 4 then
+			local tol = math_max(1, 0.1 * rsum / n)
+			local e1, e2 = rowError(centersL, fwd, up), rowError(centersL, right, up)
+			if (e1 or math.huge) > tol and (e2 or math.huge) > tol then
+				local best = 0
+				for i = 1, n do
+					for j = i + 1, n do
+						local d = centersL[j] - centersL[i]
+						d = d - up * d:Dot(up)
+						local len = d:Length()
+						if len > 1 then
+							d = d / len
+							local e = rowError(centersL, d, up)
+							-- both ways round a rectangle fits: rows run the long way, as in SS.Frame
+							if e and e <= tol and len > best + 0.5 then best, axle = len, d:Cross(up):GetNormalized() end
+						end
+					end
+				end
+			end
+		end
+		if axle and math_abs(axle:Dot(right)) > math_cos(math_rad(2)) then axle = nil end
+	end
+	if not axle and not tilted then return fwd, up, right end
+	axle = axle or right
+	axle = (axle - up * axle:Dot(up)):GetNormalized()
+	local forward = up:Cross(axle)
+	-- which end is the front: the one nearer the first guess, or the baseplate's own positive end when it is square to it
+	local toward = forward:Dot(fwd)
+	if math_abs(toward) < 0.1 then toward = forward.x + forward.y + forward.z end
+	if toward < 0 then forward = -forward end
+	return forward, up, forward:Cross(up)
+end
+
+-- Wheel pairs close enough to meet, as index pairs { {i, j}, ... }: bounding spheres within the larger wheel's radius
+-- of each other, since travel, flex and steering bring neighbours together while driving.
 -- Touching wheels push each other apart. With vertical travel the arms take that push; with an angled travel axis a
 -- sin(angle) share of it lands on the springs, unloading the front wheels and loading the rear (measured natively, on
 -- 95-unit discs 80 apart at 20 degrees: 1.2 degrees tail-down, level once the wheels were no-collided; selftest
--- ss_drifttest.lua). So the build no-collides them.
+-- ss_drifttest.lua). So the build no-collides them. Pairs further apart get none: each no-collide is an entity.
 function SS.Touching(centers, radii)
 	local out = {}
 	for i = 1, #centers do
 		for j = i + 1, #centers do
-			if (centers[i] - centers[j]):Length() < radii[i] + radii[j] + 1 then out[#out + 1] = { i, j } end
+			local reach = radii[i] + radii[j] + math_max(radii[i], radii[j])
+			if (centers[i] - centers[j]):Length() < reach then out[#out + 1] = { i, j } end
 		end
 	end
 	return out
@@ -367,7 +495,7 @@ local function hullMounts(wheel, base, hull)
 	return n
 end
 
-function SS.Plan(base, wheels, cfg)
+function SS.Plan(base, wheels, cfg, opts)
 	local auto
 	cfg, auto = SS.Effective(cfg or {})
 	local solveF, solveB = auto and auto.frequency, auto and auto.bias
@@ -376,7 +504,7 @@ function SS.Plan(base, wheels, cfg)
 	local list, wheelSet = {}, {}
 	for _, w in ipairs(wheels) do
 		if IsValid(w) and w ~= base and not wheelSet[w] and IsValid(w:GetPhysicsObject()) then
-			if IsValid(w:GetParent()) then return nil, "A selected wheel is parented: " .. tostring(w) end
+			if IsValid(w:GetParent()) then return nil, ("A selected wheel is parented (entity %d): pick wheels that are physical props."):format(w:EntIndex()) end
 			wheelSet[w] = true
 			list[#list + 1] = w
 		end
@@ -387,8 +515,28 @@ function SS.Plan(base, wheels, cfg)
 	for i, w in ipairs(list) do
 		centersL[i] = base:WorldToLocal(w:GetPhysicsObject():LocalToWorld(wheelCenterLocal(w)))
 	end
-	local fwd, up, right = SS.Frame(base, centersL, num(cfg, "flip_front") ~= 0, num(cfg, "swap_axes") ~= 0)
-	local mass, comW, parts, parented, body = SS.CollectSprung(base, wheelSet, worldDir(base, up):GetNormalized())
+	local radiusSetting = num(cfg, "radius")
+	local radii, radiusSum = {}, 0
+	for i, w in ipairs(list) do
+		radii[i] = radiusSetting > 0 and radiusSetting or wheelRadius(w)
+		radiusSum = radiusSum + radii[i]
+	end
+	local fwd, up, right
+	if opts and opts.frame then
+		fwd, up, right = opts.frame[1], opts.frame[2], opts.frame[3]
+	else
+		local swap = num(cfg, "swap_axes") ~= 0
+		fwd, up, right = SS.Frame(base, centersL, false, swap)
+		fwd, up, right = SS.Align(base, list, centersL, radii, fwd, up, right, swap)
+		if num(cfg, "flip_front") ~= 0 then fwd, right = -fwd, -right end
+	end
+	local notHull = wheelSet
+	if opts and opts.exclude then
+		notHull = {}
+		for e in pairs(wheelSet) do notHull[e] = true end
+		for e in pairs(opts.exclude) do notHull[e] = true end
+	end
+	local mass, comW, parts, parented, body = SS.CollectSprung(base, notHull, worldDir(base, up):GetNormalized())
 	local comL = base:WorldToLocal(comW)
 	local swing = body.swing
 	local gravity = math_max(1, -physenv.GetGravity().z)
@@ -401,21 +549,16 @@ function SS.Plan(base, wheels, cfg)
 			or w:GetPhysicsObject():GetMass()
 	end
 
-	local radiusSetting = num(cfg, "radius")
-	local radii, radiusSum = {}, 0
-	for i, w in ipairs(list) do
-		radii[i] = radiusSetting > 0 and radiusSetting or wheelRadius(w)
-		radiusSum = radiusSum + radii[i]
-	end
 	local angle = num(cfg, "travel_angle")
 	if num(cfg, "auto_angle") ~= 0 then angle = SSMath.bumpAngle(radiusSum / #list, num(cfg, "bump_height")) end
 	angle = math_max(-45, math_min(45, angle))
 
-	local xs, ys = {}, {}
+	local xs, ys, bottoms = {}, {}, {}
 	for i, c in ipairs(centersL) do
 		local d = c - comL
-		xs[i], ys[i] = d:Dot(fwd), d:Dot(right)
+		xs[i], ys[i], bottoms[i] = d:Dot(fwd), d:Dot(right), d:Dot(up) - radii[i]
 	end
+	local _, _, lifted = SSMath.groundLoads(xs, ys, mass, bottoms, radii)
 	local frequency, firmLimited = math_max(0.1, num(cfg, "frequency")), false
 	if solveF or solveB then
 		-- the frequency that gives the chosen hard-turn lean on this vehicle's own geometry, and the firmest rear
@@ -433,13 +576,14 @@ function SS.Plan(base, wheels, cfg)
 		local hit = SS.TuneCache[key]
 		if not hit then
 			local function build(f, b)
-				local p = SSMath.plan({ xs = xs, ys = ys, sprungMass = mass, gravity = gravity, frequency = f,
+				local p = SSMath.plan({ xs = xs, ys = ys, bottoms = bottoms, radii = radii, sprungMass = mass, gravity = gravity, frequency = f,
 					dampingRatio = num(cfg, "damping_ratio"), mode = num(cfg, "mode"), bias = b, travelAngle = 0, rideOffset = 0,
 					overrideConstant = 0, overrideDamping = 0, overridePreload = -1, kMax = SS.SpringMax * SS.MaxSprings() })
 				local veh = { mass = mass, h = 0, swing = swing, stations = {} }
 				for i, s in ipairs(p.stations) do
-					veh.stations[i] = { x = xs[i], y = ys[i], z = zs[i], r = radii[i], k = s.constant, m = s.mass, wm = wms[i],
-						c = math_min(s.damping, 0.62 * wms[i] / math_max(tick, 1e-4)) }
+					veh.stations[#veh.stations + 1] = not (lifted and lifted[i]) and { x = xs[i], y = ys[i], z = zs[i], r = radii[i],
+						k = s.constant, m = s.mass, wm = wms[i],
+						c = math_min(s.damping, 0.62 * wms[i] / math_max(tick, 1e-4)) } or nil -- raised wheels do not hold the hull up
 				end
 				return veh
 			end
@@ -453,7 +597,7 @@ function SS.Plan(base, wheels, cfg)
 		firmLimited = solveF and frequency >= SSMotion.SIMPLE.fmax - 1e-6 and num(cfg, "firmness") > 0
 	end
 	local result = SSMath.plan({
-		xs = xs, ys = ys, sprungMass = mass, gravity = gravity,
+		xs = xs, ys = ys, bottoms = bottoms, radii = radii, wheelMasses = wheelMasses, sprungMass = mass, gravity = gravity,
 		frequency = frequency, dampingRatio = num(cfg, "damping_ratio"),
 		mode = num(cfg, "mode"), bias = num(cfg, "bias"), travelAngle = angle,
 		rideOffset = num(cfg, "ride_offset"),
@@ -477,7 +621,7 @@ function SS.Plan(base, wheels, cfg)
 		base = base, wheels = list, forward = fwd, up = up, right = right, angle = angle,
 		comL = comL, baseComL = baseComL, mass = mass, parts = parts, parented = parented, swing = swing,
 		turrets = body.groups, hull = body.hull, inertia = { rigidM, Iroll, Ipitch },
-		gravity = gravity, unsupported = result.unsupported, warnings = {}, stations = {}, simple = auto ~= nil, auto = auto,
+		gravity = gravity, unsupported = result.unsupported, lifted = result.lifted, warnings = {}, notes = {}, stations = {}, simple = auto ~= nil, auto = auto,
 		frequency = frequency, bias = num(cfg, "bias"),
 		travelL = travelL, armL = armL, wheelRatio = wheelRatio,
 		armLength = math_max(50, num(cfg, "arm_length")),
@@ -486,13 +630,23 @@ function SS.Plan(base, wheels, cfg)
 		nocollide = num(cfg, "nocollide") ~= 0,
 		axles = math_max(0, math_min(2, math.floor(num(cfg, "axles") + 0.5))),
 	}
+	-- Two kinds of message. warnings: the vehicle will misbehave and only the player can fix it (shown on the HUD). notes:
+	-- what the tool worked around or what a choice costs (shown only with "Show tuning notes" ticked). Anything the tool
+	-- has already dealt with is a note: a sound build shows no warnings.
+	local function warn(text) plan.warnings[#plan.warnings + 1] = text end
+	local function note(text) plan.notes[#plan.notes + 1] = text end
+	if plan.lifted then
+		local up_ = 0
+		for _ in pairs(plan.lifted) do up_ = up_ + 1 end
+		note(("%d wheel(s) sit clear of the ground: they are held where you built them and carry no weight."):format(up_))
+	end
 	if plan.axles == 0 then
-		plan.warnings[#plan.warnings + 1] = "No axle bearings (car wheels): only your own constraints (steering, axles) hold each wheel's angle. Without them the wheels flop over."
+		note("No axle bearings (car wheels): only your own constraints (steering, axles) hold each wheel's angle. Without them the wheels flop over.")
 	elseif plan.axles == 2 then
 		plan.links, plan.hubs = SS.Links(xs, ys)
 		local loose = #list - #plan.links - #plan.hubs
 		if loose > 0 then
-			plan.warnings[#plan.warnings + 1] = ("%d wheel(s) sit on the centre line and are not linked to either side."):format(loose)
+			note(("%d wheel(s) sit on the centre line and are not linked to either side."):format(loose))
 		end
 	end
 	-- touching wheels (a linked pair with no-collide already has it on its link)
@@ -505,11 +659,11 @@ function SS.Plan(base, wheels, cfg)
 		if not linked[pr[1] .. ":" .. pr[2]] then plan.touching[#plan.touching + 1] = pr end
 	end
 	if #plan.touching > 0 and not plan.nocollide then
-		plan.warnings[#plan.warnings + 1] = ("%d pair(s) of wheels touch each other: they push apart, and with a travel angle "
-			.. "that tilts the hull. Turn on No-collide."):format(#plan.touching)
+		warn(("%d pair(s) of wheels touch each other: they push apart, and with a travel angle "
+			.. "that tilts the hull. Turn on No-collide."):format(#plan.touching))
 	end
 	if result.unsupported then
-		plan.warnings[#plan.warnings + 1] = "Centre of mass is outside the wheels: some wheels would lift."
+		warn("Centre of mass is outside the wheels: some wheels would lift.")
 	end
 
 	local upLimit = num(cfg, "up_limit")
@@ -544,7 +698,7 @@ function SS.Plan(base, wheels, cfg)
 		if num(cfg, "cap_com") ~= 0 then
 			local cap = (baseComL - centersL[i]):Dot(up) / math_max(cosA, 0.2)
 			if cap <= 0.5 then
-				plan.warnings[#plan.warnings + 1] = "A wheel centre is already at/above the baseplate mass centre; cap skipped."
+				warn("A wheel centre is already at/above the baseplate mass centre; cap skipped.")
 			else
 				limit = limit and math_min(limit, cap) or cap
 			end
@@ -567,7 +721,7 @@ function SS.Plan(base, wheels, cfg)
 	end
 	plan.wheelMass = wheelMassSum
 	if preloadTight then
-		plan.warnings[#plan.warnings + 1] = "Preload is close to the spring length, so the spring has little room to move: raise Spring length."
+		warn("Preload is close to the spring length, so the spring has little room to move: raise Spring length.")
 	end
 	-- Physics-step stability (SSMath.stepCheck): a light hull on stiff, well damped springs can rattle itself apart.
 	-- Automatic values are brought back under the limit (damping first); values the player set are kept and warned about.
@@ -581,7 +735,7 @@ function SS.Plan(base, wheels, cfg)
 	if q > SSMath.STEP_Q then
 		local ownK, ownC = num(cfg, "override_constant") > 0, num(cfg, "override_damping") > 0
 		if ownK or ownC then
-			plan.warnings[#plan.warnings + 1] = ("Too stiff for one physics step on this hull (%s): it may rattle. Lower Spring constant or Damping."):format(qMode)
+			warn(("Too stiff for one physics step on this hull (%s): it may rattle. Lower Spring constant or Damping."):format(qMode))
 		else
 			local sk, sd = SSMath.stabilize(stepState(), xs, ys, wheelMasses, rigidM, Iroll, Ipitch, tickDt)
 			local cosT = math_max(cosA, 0.2)
@@ -597,19 +751,48 @@ function SS.Plan(base, wheels, cfg)
 			if sk < 1 then plan.frequency = plan.frequency * math.sqrt(sk) end
 			plan.stepScale = { sk, sd }
 			plan.stepQ = SSMath.stepCheck(stepState(), xs, ys, wheelMasses, rigidM, Iroll, Ipitch, tickDt)
-			plan.warnings[#plan.warnings + 1] = sk < 1
-				and ("Softened to %.1f Hz to stay stable: the hull is light for these springs (%s). More weight on the baseplate allows firmer."):format(plan.frequency, qMode)
-				or ("Damping eased to stay stable: the hull is light for these springs (%s). More weight on the baseplate allows more."):format(qMode)
+			-- The limit does not depend on the hull's weight: springs, dampers and (with the Wheel mass slider) the wheels all
+			-- scale with it. Roll and pitch are set by how far the wheels sit from the middle against how far the weight
+			-- spreads (radius of gyration): each spring turns the hull (spread / gyration)^2 times harder than it lifts it.
+			local function spread(ds, inertia)
+				local s2 = 0
+				for _, d in ipairs(ds) do s2 = s2 + d * d end
+				local out, gyr = math.sqrt(s2 / math_max(#ds, 1)), math.sqrt(inertia / math_max(rigidM, 1e-6))
+				return out, gyr, (out / math_max(gyr, 1e-6)) ^ 2
+			end
+			local eased = sd * (capped > 0 and cappedShare or 1) * 100
+			local txt
+			if qMode == "roll" then
+				local out, gyr, x = spread(ys, Iroll)
+				txt = sk < 1
+					and ("Softened to %.1f Hz to stay stable in roll: the wheels sit %.0f out to each side and the weight spreads only %.0f, so the springs roll the hull %.0fx harder than they lift it. Weight on the baseplate does not change that; wheels closer in, or heavy parts further out, allow firmer."):format(plan.frequency, out, gyr, x)
+					or ("Damping eased to %.0f%% to stay stable in roll: the wheels sit %.0f out to each side and the weight spreads only %.0f, so the springs roll the hull %.0fx harder than they lift it. Weight on the baseplate does not change that; wheels closer in, or heavy parts further out, allow more."):format(eased, out, gyr, x)
+			elseif qMode == "pitch" then
+				local out, gyr, x = spread(xs, Ipitch)
+				txt = sk < 1
+					and ("Softened to %.1f Hz to stay stable in pitch: the wheels sit %.0f fore and aft and the weight spreads only %.0f, so the springs pitch the hull %.0fx harder than they lift it. Weight on the baseplate does not change that; wheels closer together, or heavy parts further out, allow firmer."):format(plan.frequency, out, gyr, x)
+					or ("Damping eased to %.0f%% to stay stable in pitch: the wheels sit %.0f fore and aft and the weight spreads only %.0f, so the springs pitch the hull %.0fx harder than they lift it. Weight on the baseplate does not change that; wheels closer together, or heavy parts further out, allow more."):format(eased, out, gyr, x)
+			elseif qMode == "wheel" then
+				txt = sk < 1
+					and ("Softened to %.1f Hz to stay stable: the wheels are light for their springs. Heavier wheels (a lower Wheel mass slider) allow firmer."):format(plan.frequency)
+					or ("Damping eased to %.0f%% to stay stable: the wheels are light for their springs. Heavier wheels (a lower Wheel mass slider) allow more."):format(eased)
+			else
+				txt = sk < 1
+					and ("Softened to %.1f Hz to stay stable: one physics step cannot follow firmer springs on this hull. Lower Firmness."):format(plan.frequency)
+					or ("Damping eased to %.0f%% to stay stable: one physics step cannot follow more on this hull. Lower Firmness."):format(eased)
+			end
+			note(txt)
 		end
 	end
 	if firmLimited then
-		plan.warnings[#plan.warnings + 1] = ("Firmness is at its limit for this build (%g Hz): the weight is high for how far apart the wheels are. Wider-set wheels or a lower hull make it flatter."):format(SSMotion.SIMPLE.fmax)
+		note(("Firmness is at its limit for this build (%g Hz): the weight is high for how far apart the wheels are. Wider-set wheels or a lower hull make it flatter."):format(SSMotion.SIMPLE.fmax))
 	end
 	if result.limited then
 		plan.springLimited = true
-		plan.warnings[#plan.warnings + 1] = ("Springs at GMod's limit (%d of 50000 a wheel): this build is softer than asked. More wheels or less weight make it firmer."):format(SS.MaxSprings())
+		note(("Springs at GMod's limit (%d of 50000 a wheel): this build is softer than asked. More wheels or less weight make it firmer."):format(SS.MaxSprings()))
 	end
-	if capped > 0 then
+	-- after the physics-step guard eased damping, every wheel is under its own cap and that warning already gives the share
+	if capped > 0 and not (plan.stepScale and plan.stepScale[2] < 1) then
 		-- Why: a damper pushes a wheel by (damping x speed) every physics tick; past about 0.62 x the wheel's mass per
 		-- tick that push overshoots and the wheel shakes. So wheels that are light for their share of the hull cannot take
 		-- the full damping. Only name controls the open menu has: the Wheel mass slider is in both.
@@ -621,46 +804,68 @@ function SS.Plan(base, wheels, cfg)
 		else
 			fix = "Use heavier wheels, or soften Firmness."
 		end
-		plan.warnings[#plan.warnings + 1] = ("%d wheel(s) can only take %.0f%% of the damping this build wants: the lightest, %.0f kg, would shake with more. The ride is a little bouncier than planned. %s")
-			:format(capped, cappedShare * 100, cappedMass, fix)
+		note(("%d wheel(s) can only take %.0f%% of the damping this build wants: the lightest, %.0f kg, would shake with more. The ride is a little bouncier than planned. %s")
+			:format(capped, cappedShare * 100, cappedMass, fix))
+	end
+	-- A tilted travel axis takes sin(angle) of each wheel's driving and braking force on the spring: scrubbing in turns
+	-- then pumps it (measured with real ACF drive: front-wheel spin jitter in a turn about 3x at 45 deg, 2x at 20, vs 0).
+	if math_abs(angle) > 20 then
+		note(("Travel angle %.0f deg puts %.0f%% of each wheel's driving and braking force on its spring, so driven wheels shake in turns. 0 to 20 deg drives smoother.")
+			:format(math_abs(angle), math_abs(sinA) * 100))
 	end
 	if offAxis > 0 and plan.axles > 0 then
-		plan.warnings[#plan.warnings + 1] = ("%d wheel(s) roll about an axis up to %.0f deg off the axle line: they will fight the bearing when driven. Re-angle them."):format(offAxis, worstAxis)
+		warn(("%d wheel(s) roll about an axis up to %.0f deg off the axle line: they will fight the bearing when driven. Re-angle them."):format(offAxis, worstAxis))
 	end
 
 	local ratio = (mass / #list) / math_max(wheelMassSum / #list, 1e-6)
 	plan.ratio = ratio
 	if ratio < 1 then
-		plan.warnings[#plan.warnings + 1] = ("Wheels outweigh their share of hull (%.1f:1): steady, but bumps shove the hull. Raise the Wheel mass slider to 1 or more, or use lighter wheels."):format(ratio)
+		note(("Wheels outweigh their share of hull (%.1f:1): steady, but bumps shove the hull. Raise the Wheel mass slider to 1 or more, or use lighter wheels."):format(ratio))
 	elseif ratio > 5 then
-		plan.warnings[#plan.warnings + 1] = ("Wheels are very light for this hull (%.1f:1): they may chatter or bounce. Set the Wheel mass slider to about 2, or use heavier wheels."):format(ratio)
+		note(("Wheels are very light for this hull (%.1f:1): they may chatter or bounce. Set the Wheel mass slider to about 2, or use heavier wheels."):format(ratio))
 	end
 
 	-- Whole-vehicle tip-over from the real geometry (any wheel size or placement): how hard a sideways or fore-aft push
-	-- must be to roll it over its outer wheels. Wheels grip at about 1 g, so below that a hard turn or a jolt can flip it.
+	-- must be to roll it over its outer wheels. Below the tyres' grip (plan.grip, at most 0.907 g) a hard turn can flip it.
 	if plan.axles > 0 then
 		local mounts = 0
 		for _, w in ipairs(list) do mounts = mounts + hullMounts(w, base, plan.hull) end
 		if mounts > 0 then
 			plan.hullMounts = mounts
-			plan.warnings[#plan.warnings + 1] = ("Build replaces %d wheel mount%s on other hull parts (old axles or arms)."):format(
-				mounts, mounts == 1 and "" or "s")
+			note(("Build replaces %d wheel mount%s on other hull parts (old axles or arms)."):format(
+				mounts, mounts == 1 and "" or "s"))
 		end
 	end
 
-	local veh = { mass = mass, wheelMass = wheelMassSum, stations = {}, h = 0 }
+	-- the tyres' surface friction (mean over the wheels), for the handling readout (handling.lua)
+	local fsum, fn = 0, 0
+	for _, st in ipairs(plan.stations) do
+		local po = st.wheel:GetPhysicsObject()
+		local f = SS.SurfaceFriction(IsValid(po) and po.GetMaterial and po:GetMaterial())
+		if f then fsum, fn = fsum + f, fn + 1 end
+	end
+	plan.mu = fn > 0 and fsum / fn or nil
+	-- the most sideways or fore-aft push the tyres can give, in g (measured: handling.lua); a vehicle that needs more than
+	-- that to tip cannot be rolled by turning or braking on flat ground
+	plan.grip = SSHandling.combine(plan.mu or 1, SSHandling.GROUND)
+	local veh = { mass = mass, wheelMass = wheelMassSum, swing = swing, stations = {}, h = 0, Iroll = Iroll, Ipitch = Ipitch }
 	for i, st in ipairs(plan.stations) do
 		local z = (centersL[i] - comL):Dot(up)
 		veh.h = veh.h - z / #list
-		veh.stations[i] = { x = xs[i], y = ys[i], z = z, r = st.radius, k = st.constant, c = st.damping, m = st.massShare }
+		if not (lifted and lifted[i]) then
+			veh.stations[#veh.stations + 1] = { x = xs[i], y = ys[i], z = z, r = st.radius, k = st.constant, c = st.damping,
+				m = st.massShare, wm = st.wheelMass }
+		end
 	end
+	plan.vehicle = veh -- what motion.lua judges: the wheels that carry the hull
 	local tip = SSMotion.tipping(veh)
 	plan.tipLat, plan.tipLong = tip.lat, tip.long
 	local worst = math_min(tip.lat, tip.long)
-	if worst < 1 then
+	if worst < plan.grip then
 		local sideways = tip.lat <= tip.long
-		plan.warnings[#plan.warnings + 1] = ("Can flip %s at %.1f g: the weight sits %.0f above the ground, the wheels reach only %.0f %s. Wider-set wheels or lower weight fix it; springs barely help."):format(
-			sideways and "sideways" or "end over end", worst, tip.H, sideways and tip.side or tip.ends, sideways and "to each side" or "fore and aft")
+		local tell = worst < SSMotion.HARD and warn or note -- flips in an ordinary hard turn, or only at the tyres' limit
+		tell(("Can flip %s at %.2f g, and the tyres grip up to %.2f g: the weight sits %.0f above the ground, the wheels reach only %.0f %s. Wider-set wheels or lower weight fix it; springs barely help."):format(
+			sideways and "sideways" or "end over end", worst, plan.grip, tip.H, sideways and tip.side or tip.ends, sideways and "to each side" or "fore and aft"))
 	end
 	-- Weight ahead of the wheels' middle keeps a tracked vehicle turning after the steering is released (measured with
 	-- selftest ss_steertest.lua: weight 21 ahead kept turning ~100 deg, centred ~69, 21 behind ~46; springs change it
@@ -670,7 +875,7 @@ function SS.Plan(base, wheels, cfg)
 	local ahead, half = -xsum / #xs, (xmax - xmin) / 2
 	plan.weightAhead = ahead
 	if half > 1 and ahead > 0.15 * half then
-		plan.warnings[#plan.warnings + 1] = ("The weight sits %.0f ahead of the middle of the wheels, so it keeps turning after you let go of the steering. Wheels further forward (or weight further back) make turns stop sooner."):format(ahead)
+		note(("The weight sits %.0f ahead of the middle of the wheels, so it keeps turning after you let go of the steering. Wheels further forward (or weight further back) make turns stop sooner."):format(ahead))
 	end
 	return plan
 end
@@ -929,6 +1134,7 @@ local function create(ply, plan, job)
 			undo.AddEntity(c)
 			ply:AddCleanup("constraints", c)
 		end
+		for _, e in ipairs(job.spawned or {}) do undo.AddEntity(e) end -- generated wheels: one undo takes it all
 		if #oldMasses > 0 then
 			undo.AddFunction(function()
 				for _, om in ipairs(oldMasses) do
@@ -1023,15 +1229,22 @@ end
 -- GMod deletes removed entities at the end of a frame, and new constraints made while the old are still there come
 -- out seized (a bearing that will not spin, a wheel that will not travel, links that pass no drive), however long
 -- after the first build it happens. Measured natively in selftest ss_wheeltest.lua.
-function SS.Build(ply, base, wheels, cfg, onBuilt, onFailed)
-	local plan, err = SS.Plan(base, wheels, cfg)
+function SS.Build(ply, base, wheels, cfg, onBuilt, onFailed, opts)
+	local plan, err = SS.Plan(base, wheels, cfg, opts)
 	if not plan then return nil, err end
 	SS.CancelBuild(base)
 	local gone = {}
 	for _, st in ipairs(plan.stations) do SS.RemoveLinks(st.wheel, base, plan.axles == 0, gone, plan.hull) end
 	if plan.links then SS.RemoveWheelLinks(plan.wheels, gone) end
 	plan.removed, plan.created, plan.ticks, plan.sliceMs = #gone, 0, 0, {}
-	local job = { base = base, plan = plan, created = {}, oldMasses = {}, onBuilt = onBuilt, onFailed = onFailed }
+	for _, e in ipairs(opts and opts.gone or {}) do gone[#gone + 1] = e end -- old generated wheels: wait until gone
+	local spawned = opts and opts.spawned
+	local function failed(p, reason) -- a generated build that fails takes its new wheels with it
+		for _, e in ipairs(spawned or {}) do if IsValid(e) then e:Remove() end end
+		if onFailed then onFailed(p, reason) end
+	end
+	local job = { base = base, plan = plan, created = {}, oldMasses = {}, onBuilt = onBuilt, onFailed = failed,
+		spawned = spawned }
 	job.co = coroutine.create(function()
 		local tries = 0
 		if #gone > 0 then coroutine.yield() end -- removed entities go at the end of the frame: never build in it
@@ -1064,6 +1277,530 @@ function SS.Remove(base, wheels)
 		if IsValid(w) then removed = removed + SS.RemoveLinks(w, base, true) end
 	end
 	return removed + SS.RemoveWheelLinks(wheels)
+end
+
+-- Generated wheels ---------------------------------------------------------------------------------------------
+-- With only a baseplate picked, the tool makes the wheels itself (layout.lua says where, how big and how heavy). The
+-- preview plans stand-in wheels at those spots through the same SS.Plan as a real build, so what the HUD and the world
+-- show is exactly what deploying makes; deploying spawns real wheels there and builds on them.
+
+-- Make a prop's physics a sphere of radius r and mass m, exactly as the Make Spherical tool does, and store its dupe
+-- data, so the wheel pastes as a sphere wherever Make Spherical (or this addon, below) is installed. When Make Spherical
+-- is installed its own function does it.
+function SS.MakeSpherical(ent, r, m)
+	local data = SSShape.sphereData(r, m, ent:OBBCenter(), r)
+	if MakeSpherical and MakeSpherical.ApplySphericalCollisions then
+		MakeSpherical.ApplySphericalCollisions(nil, ent, data)
+		return
+	end
+	local po = ent:GetPhysicsObject()
+	local mat = IsValid(po) and po:GetMaterial() or "default"
+	local moving = not IsValid(po) or po:IsMoveable()
+	ent:PhysicsInitSphere(data.radius, mat)
+	ent:SetCollisionBounds(Vector(-data.radius, -data.radius, -data.radius), Vector(data.radius, data.radius, data.radius))
+	po = ent:GetPhysicsObject()
+	if IsValid(po) then
+		po:SetMass(data.mass)
+		po:EnableMotion(moving)
+		po:Wake()
+	end
+	duplicator.StoreEntityModifier(ent, SSShape.SPHERE_MOD, data)
+end
+
+-- Dupes: without Make Spherical installed, this addon applies its dupe data itself (the same steps; it registers only
+-- if Make Spherical has not, and Make Spherical loading later replaces it with its own). The marker is kept as it is.
+if duplicator and duplicator.RegisterEntityModifier then
+	if not (duplicator.EntityModifiers and duplicator.EntityModifiers[SSShape.SPHERE_MOD]) then
+		duplicator.RegisterEntityModifier(SSShape.SPHERE_MOD, function(_, ent, data)
+			if not (IsValid(ent) and type(data) == "table" and data.enabled) then return end
+			local mass = tonumber(data.mass)
+			SS.MakeSpherical(ent, data.radius, mass and mass > 0 and mass or ent:GetPhysicsObject():GetMass())
+		end)
+	end
+	duplicator.RegisterEntityModifier(SSShape.MARK_MOD, function(_, ent, data)
+		duplicator.StoreEntityModifier(ent, SSShape.MARK_MOD, { generated = true })
+	end)
+end
+
+-- The stock tyre nearest a diameter, measured once per model on a prop that is never spawned.
+local modelBounds = {}
+function SS.WheelModel(d)
+	return SSShape.pick(d, function(m)
+		if modelBounds[m] == nil then
+			modelBounds[m] = false
+			if util.IsValidModel(m) then
+				local e = ents.Create("prop_physics")
+				if IsValid(e) then
+					e:SetModel(m)
+					modelBounds[m] = { e:OBBMins(), e:OBBMaxs() }
+					e:Remove()
+				end
+			end
+		end
+		if modelBounds[m] then return modelBounds[m][1], modelBounds[m][2] end
+	end)
+end
+
+function SS.WheelModelBounds(m)
+	SS.WheelModel(1) -- measures every model once
+	local b = modelBounds[m]
+	if b then return b[1], b[2] end
+end
+
+-- A wheel that is not there yet: just what SS.Plan reads from a wheel (where it is, its size, mass and inertia).
+local Stand, StandPhys = {}, {}
+Stand.__index, StandPhys.__index = Stand, StandPhys
+function Stand:IsValid() return true end
+function Stand:GetParent() return nil end
+function Stand:EntIndex() return 0 end
+function Stand:GetPos() return self.pos end
+function Stand:GetAngles() return self.ang end
+function Stand:LocalToWorld(v) return (LocalToWorld(v, Angle(0, 0, 0), self.pos, self.ang)) end
+function Stand:OBBMins() return Vector(-self.r, -self.w / 2, -self.r) end
+function Stand:OBBMaxs() return Vector(self.r, self.w / 2, self.r) end
+function Stand:GetPhysicsObject() return self.phys end
+function StandPhys:IsValid() return true end
+function StandPhys:GetMassCenter() return Vector(0, 0, 0) end
+function StandPhys:LocalToWorld(v) return self.wheel:LocalToWorld(v) end
+function StandPhys:GetMass() return self.wheel.m end
+function StandPhys:GetMaterial() return SS.WHEEL_MATERIAL end -- what deploying gives it (construct.SetPhysProp below)
+function StandPhys:GetInertia() return Vector(SSLayout.inertia(self.wheel.r, self.wheel.m)) end
+function SS.StandIn(pos, ang, r, w, m)
+	local s = setmetatable({ pos = pos, ang = ang, r = r, w = w, m = m, standIn = true }, Stand)
+	s.phys = setmetatable({ wheel = s }, StandPhys)
+	return s
+end
+
+-- Generated wheels this baseplate already has (directly constrained to it), as a list and a set.
+function SS.GeneratedWheels(base)
+	local list, set = {}, {}
+	for _, con in pairs(base.Constraints or {}) do
+		if IsValid(con) then
+			for i = 1, 4 do
+				local e = con["Ent" .. i]
+				if IsValid(e) and e ~= base and not set[e] and e.EntityMods and e.EntityMods[SSShape.MARK_MOD] then
+					set[e] = true
+					list[#list + 1] = e
+				end
+			end
+		end
+	end
+	return list, set
+end
+
+-- Extent of a set of props along three base-local axes, from each prop's box corners (base-local, frame scalars).
+local function extent(base, ents, fwd, right, up)
+	local box = { x0 = math.huge, x1 = -math.huge, y0 = math.huge, y1 = -math.huge, z0 = math.huge, z1 = -math.huge }
+	for _, e in ipairs(ents) do
+		local mn, mx = e:OBBMins(), e:OBBMaxs()
+		for c = 0, 7 do
+			local corner = Vector(c % 2 == 0 and mn.x or mx.x, c % 4 < 2 and mn.y or mx.y, c < 4 and mn.z or mx.z)
+			local p = base:WorldToLocal(e:LocalToWorld(corner))
+			local x, y, z = p:Dot(fwd), p:Dot(right), p:Dot(up)
+			box.x0, box.x1 = math_min(box.x0, x), math_max(box.x1, x)
+			box.y0, box.y1 = math_min(box.y0, y), math_max(box.y1, y)
+			box.z0, box.z1 = math_min(box.z0, z), math_max(box.z1, z)
+		end
+	end
+	return box
+end
+
+-- Everything that makes up the hull's shape: the baseplate, every prop physically held to it and everything parented
+-- to any of those (parented armour has no physical weight but is the hull's real outline).
+local function hullShape(base, hull)
+	local out, seen = {}, {}
+	local function add(e)
+		if seen[e] or not IsValid(e) then return end
+		seen[e] = true
+		out[#out + 1] = e
+		for _, child in ipairs(e:GetChildren()) do add(child) end
+	end
+	add(base)
+	for e in pairs(hull) do add(e) end
+	return out
+end
+
+-- The generated suspension for this baseplate, planned but not made: layout, frame, hull box and stand-in wheels.
+function SS.Generate(base, cfg)
+	local auto
+	cfg, auto = SS.Effective(cfg or {})
+	if not IsValid(base) or not IsValid(base:GetPhysicsObject()) then return nil, "Select a baseplate (right click)." end
+	if IsValid(base:GetParent()) then return nil, "The baseplate is parented; pick the physical baseplate." end
+	local old, oldSet = SS.GeneratedWheels(base)
+	local up = nearestAxis(localDir(base, Vector(0, 0, 1)))
+	local mass, comW, _, _, body = SS.CollectSprung(base, oldSet, worldDir(base, up):GetNormalized())
+	local shape = hullShape(base, body.hull)
+	-- forward: the hull's longer flat axis (the wheel rows run along it); Front direction flips or swaps it as usual
+	local flat = {}
+	for _, a in ipairs(AXES) do
+		if math_abs(a:Dot(up)) < 0.5 and a.x + a.y + a.z > 0 then flat[#flat + 1] = a end
+	end
+	local probe = extent(base, shape, flat[1], flat[2], up)
+	local fwd = (probe.y1 - probe.y0 > probe.x1 - probe.x0) and flat[2] or flat[1]
+	if num(cfg, "swap_axes") ~= 0 then fwd = fwd == flat[1] and flat[2] or flat[1] end
+	fwd = Vector(fwd)
+	if num(cfg, "flip_front") ~= 0 then fwd = -fwd end
+	local right = fwd:Cross(up)
+	local box = extent(base, shape, fwd, right, up)
+	-- With the gap automatic, the rows stand beside the parts that carry the weight (the baseplate and the props held
+	-- to it), tucked under parented armour: each spring rolls the hull by (wheel spread / weight spread)^2 times what
+	-- it lifts, so wheels out past wide armour leave the step guard nothing but soft springs and little damping.
+	-- The tip-over widening in the layout still pushes them out when the hull needs it. Length and height keep the
+	-- full outline (the ghost hull and Hull height are measured from it).
+	local layBox = box
+	if auto ~= nil and auto.gen_gap then
+		local held = { base }
+		for e in pairs(body.hull) do if IsValid(e) then held[#held + 1] = e end end
+		local core = extent(base, held, fwd, right, up)
+		if core.y1 > core.y0 and (core.y0 > box.y0 or core.y1 < box.y1) then
+			layBox = { x0 = box.x0, x1 = box.x1, y0 = math_max(box.y0, core.y0), y1 = math_min(box.y1, core.y1),
+				z0 = box.z0, z1 = box.z1 }
+		end
+	end
+	local comL = base:WorldToLocal(comW)
+	local grip = SSHandling.combine(SS.SurfaceFriction(SS.WHEEL_MATERIAL) or 1.337, SSHandling.GROUND)
+	local lay = SSLayout.layout(layBox, cfg, mass, { com = { x = comL:Dot(fwd), y = comL:Dot(right), z = comL:Dot(up) },
+		grip = grip, autoGap = auto ~= nil and auto.gen_gap == true })
+	local angW = worldDir(base, fwd):AngleEx(worldDir(base, up)) -- wheel x along the hull, axle (y) across it
+	local upW = worldDir(base, up):GetNormalized()
+	local wheels, buried = {}, 0
+	for i, slot in ipairs(lay.slots) do
+		local centerL = fwd * slot.x + right * slot.y + up * slot.z
+		local c = base:LocalToWorld(centerL)
+		wheels[i] = SS.StandIn(c, angW, slot.r, 2 * slot.r, lay.mass)
+		-- How deep the wheel would sit in the map: the hull is held at Hull height above a ground the wheels define, so
+		-- a hull resting on the floor puts them in it, and the physics would throw the vehicle when they appear.
+		if util and util.TraceLine then
+			local tr = util.TraceLine({ start = c + upW * 2 * slot.r, endpos = c - upW * (slot.r + 1), mask = MASK_SOLID_BRUSHONLY })
+			if tr and tr.Hit and not tr.StartSolid then
+				buried = math_max(buried, (tr.HitPos - (c - upW * slot.r)):Dot(upW))
+			end
+		end
+	end
+	return { lay = lay, box = box, frame = { fwd, up, right }, wheels = wheels, old = old, oldSet = oldSet, mass = mass,
+		buried = buried, model = SS.WheelModel(lay.d) }
+end
+
+-- Generated wheels already stand where Ride height puts the hull (layout.lua adds it to Hull height), so the springs
+-- must not add it again: the plan and the build get the settings with it at 0.
+local function heldAsPlaced(cfg)
+	local c = {}
+	for k, v in pairs(cfg or {}) do c[k] = v end
+	c.ride_offset = 0
+	return c
+end
+
+-- Plan for the preview: the same SS.Plan a build runs, on the stand-in wheels.
+function SS.PlanGenerated(base, cfg)
+	local gen, err = SS.Generate(base, cfg)
+	if not gen then return nil, err end
+	local plan, perr = SS.Plan(base, gen.wheels, heldAsPlaced(cfg), { exclude = gen.oldSet, frame = gen.frame })
+	if not plan then return nil, perr end
+	plan.gen = gen
+	if gen.buried > 0.5 then table.insert(plan.warnings, 1, SS.BuriedText(gen.buried)) end
+	local lay = gen.lay
+	if lay.widened > 0.5 then
+		plan.notes[#plan.notes + 1] = ("Wheels set %.0f further out than the gap asks, so it slides before it can tip (the weight is %.0f above the ground)."):format(lay.widened, lay.comH)
+	end
+	if lay.n % 2 == 0 then
+		plan.notes[#plan.notes + 1] = ("%d wheels a side turn exactly like %d (same spread from the middle): one fewer is lighter for the same driving."):format(lay.n, lay.n - 1)
+	end
+	if lay.n > SSLayout.MAX_PER_SIDE then
+		plan.notes[#plan.notes + 1] = ("%d wheels a side act %.0f%% like a track, %d act %.0f%%: the extra %d props and their springs cost the server for little."):format(
+			lay.n, lay.match * 100, SSLayout.optimalCount(), SSLayout.trackMatch(SSLayout.optimalCount()) * 100, 2 * (lay.n - SSLayout.optimalCount()))
+	end
+	return plan
+end
+
+-- The wheels already hung on this baseplate by an earlier build (they carry the tool's axle bearing), so a finished
+-- vehicle can be tuned again from its baseplate alone.
+function SS.WheelsOf(base)
+	local out, seen = {}, {}
+	for _, con in pairs(base.Constraints or {}) do
+		if IsValid(con) and isBearing(con) then
+			local w = con.Ent1 == base and con.Ent2 or con.Ent1
+			if IsValid(w) and w ~= base and not seen[w] then seen[w], out[#out + 1] = true, w end
+		end
+	end
+	return out
+end
+
+-- The physical prop a click on any part of a vehicle means: up the parents from the part that was hit, and from a wheel
+-- this tool hung to the baseplate it hangs on.
+function SS.FindBase(ent)
+	for _ = 1, 64 do
+		local parent = ent:GetParent()
+		if not IsValid(parent) then break end
+		ent = parent
+	end
+	if #SS.WheelsOf(ent) >= 2 then return ent end
+	for _, con in pairs(ent.Constraints or {}) do
+		if IsValid(con) and isBearing(con) then
+			local other = con.Ent1 == ent and con.Ent2 or con.Ent1
+			if IsValid(other) and #SS.WheelsOf(other) >= 2 then return other end
+		end
+	end
+	return ent
+end
+
+-- Is this prop a wheel? Driven by an ACF gearbox, made spherical, or round: as wide as it is tall, standing upright, and
+-- either called a wheel or filling its box like a cylinder (pi / 4 = 0.785; a square plate fills it all).
+local function looksLikeWheel(e, upW)
+	if next(e.ACF_Gearboxes or {}) ~= nil then return true end
+	local sphere = e.EntityMods and e.EntityMods[SSShape.SPHERE_MOD]
+	if sphere and sphere.enabled ~= false then return true end
+	local mn, mx = e:OBBMins(), e:OBBMaxs()
+	local size, axle, d = mx - mn, SSShape.axleOf(mn, mx)
+	local flat = {}
+	for i, s in ipairs({ size.x, size.y, size.z }) do if i ~= axle then flat[#flat + 1] = s end end
+	if d < 6 or math_min(flat[1], flat[2]) < 0.9 * d then return false end
+	local axisW = worldDir(e, axle == 1 and Vector(1, 0, 0) or axle == 2 and Vector(0, 1, 0) or Vector(0, 0, 1))
+	if math_abs(axisW:GetNormalized():Dot(upW)) > 0.5 then return false end -- lying flat: a turret ring, a hatch
+	local model = string.lower(e:GetModel() or "")
+	if model:find("wheel", 1, true) or model:find("tire", 1, true) or model:find("tyre", 1, true) then return true end
+	local volume = e:GetPhysicsObject():GetVolume()
+	local fill = volume and volume / math_max(size.x * size.y * size.z, 1e-6) or 0
+	return fill > 0.68 and fill < 0.85
+end
+
+-- The wheels a player placed for this baseplate, so nobody has to click each one: the ones an earlier build hung on it,
+-- else every loose wheel in or beside the hull. Left out: parented and welded props, wheels that belong to another
+-- vehicle, and wheels that do not reach the ground row (sprockets, idlers, return rollers).
+-- allowed(ent) (optional) says which props the player may use.
+function SS.FindWheels(base, allowed)
+	local function mine(e) return not allowed or allowed(e) end
+	local hung = {}
+	for _, w in ipairs(SS.WheelsOf(base)) do if mine(w) then hung[#hung + 1] = w end end
+	if #hung >= 2 then return hung end
+	local up = nearestAxis(localDir(base, Vector(0, 0, 1)))
+	local upW = worldDir(base, up):GetNormalized()
+	local _, _, _, _, body = SS.CollectSprung(base, {}, upW)
+	local lo, hi
+	for _, e in ipairs(hullShape(base, body.hull)) do
+		local a, b = e:WorldSpaceAABB()
+		lo = lo and Vector(math_min(lo.x, a.x), math_min(lo.y, a.y), math_min(lo.z, a.z)) or a
+		hi = hi and Vector(math_max(hi.x, b.x), math_max(hi.y, b.y), math_max(hi.z, b.z)) or b
+	end
+	local function ours(e) -- held to this hull, or to nothing at all; never by a weld
+		local free = true
+		for _, con in pairs(e.Constraints or {}) do
+			if IsValid(con) and con.Type ~= "NoCollide" then
+				if con.Type == "Weld" then return false end
+				free = false
+			end
+		end
+		return free or body.hull[e] == true
+	end
+	local found, bottoms = {}, {}
+	local pad = Vector(40, 40, 40)
+	for _, e in ipairs(ents.FindInBox(lo - pad, hi + pad)) do
+		if e ~= base and not e:IsPlayer() and not e:IsWorld() and not IsValid(e:GetParent())
+			and IsValid(e:GetPhysicsObject()) and ours(e) and looksLikeWheel(e, upW) and mine(e) then
+			local r = wheelRadius(e)
+			local low = e:LocalToWorld(wheelCenterLocal(e)):Dot(upW) - r
+			found[#found + 1] = { e = e, low = low, r = r }
+			bottoms[#bottoms + 1] = low
+		end
+	end
+	table.sort(bottoms)
+	local ground = bottoms[math.ceil(#bottoms / 2)]
+	local out = {}
+	for _, w in ipairs(found) do
+		if math_abs(w.low - ground) <= 0.35 * w.r then out[#out + 1] = w.e end
+	end
+	return out
+end
+
+-- The steadiest gun this vehicle can have. Tries Firmness from end to end, with the wheels' own masses and with every wheel at
+-- half its share of the hull (heavier wheels can take more damping), plans each try exactly as Build would, and keeps the
+-- lowest SSMotion.score (how far a gun wanders off its aim over rough ground, a hard turn and a hard stop). Everything else goes back to automatic, which is solved from the vehicle; what is taste or shape
+-- stays the player's: ride height, wheel type, wheel size, hull height and a front direction set by hand.
+-- wheels: the picked wheels, or nil to plan the ones the tool would make. pause (optional) is called between tries.
+-- Returns { set = settings to change, plan, metrics, score } or nil, reason.
+SS.OPTIMAL_RATIO = 2
+-- Wheels that rise backwards roll over a lump instead of kicking the hull. Measured natively on one tank over rough ground
+-- at 300 units/s (stabilised gun, Firmness 30, weaving and straight): 0 deg 0.31 to 0.39 off, 10 deg 0.27 to 0.33, 20 deg 0.24 to 0.29, but
+-- 20 the wrong way (reversing, or the front guessed wrong) 0.49 to 0.61. 10 keeps most of the gain at half the angle.
+SS.OPTIMAL_ANGLE = 10
+function SS.Optimize(base, wheels, cfg, pause)
+	local set = { travel_angle = SS.OPTIMAL_ANGLE, manual = "", gen_length = 0, gen_wheels = 0 }
+	-- the front direction is a fact about the vehicle, not a tuning choice
+	if (tonumber(cfg.advanced) or 0) ~= 0 then
+		for k in tostring(cfg.manual or ""):gmatch("[%w_]+") do if k == "direction" then set.manual = k end end
+	end
+	local try = {}
+	for k, v in pairs(cfg) do try[k] = v end
+	for k, v in pairs(set) do try[k] = v end
+	local best, seen, tries = nil, {}, 0
+	local function at(firmness, ratio)
+		local key = firmness .. ":" .. ratio
+		if seen[key] then return seen[key] end
+		if tries > 0 and pause then pause() end
+		tries = tries + 1
+		try.firmness, try.wheel_ratio = firmness, ratio
+		local plan, err
+		if wheels then plan, err = SS.Plan(base, wheels, try) else plan, err = SS.PlanGenerated(base, try) end
+		if not plan then return nil, err end
+		local score, mt, gun = SSMotion.score(plan.vehicle)
+		-- outside 1:1 to 5:1 the wheels shove the hull or chatter, which the model's massless wheels do not show
+		if plan.ratio < 1 or plan.ratio > 5 then score = score + 1 end
+		seen[key] = { firmness = firmness, ratio = ratio, score = score, metrics = mt, gun = gun, plan = plan }
+		return seen[key]
+	end
+	for _, ratio in ipairs(wheels and { 0, SS.OPTIMAL_RATIO } or { 0 }) do -- the tool's own wheels are weighed right already
+		local top
+		local function consider(f)
+			local r, err = at(f, ratio)
+			if not r then return err end
+			if not top or r.score < top.score - 1e-6 then top = r end
+		end
+		for f = 0, 100, 20 do
+			local err = consider(f)
+			if err then return nil, err end
+		end
+		for _, d in ipairs({ 10, 5 }) do
+			local mid = top.firmness
+			for _, f in ipairs({ mid - d, mid + d }) do
+				if f >= 0 and f <= 100 then
+					local err = consider(f)
+					if err then return nil, err end
+				end
+			end
+		end
+		if not best or top.score < best.score * 0.95 then best = top end -- change the wheels' masses only for a real gain
+	end
+	set.firmness, set.wheel_ratio = best.firmness, best.ratio
+	return { set = set, plan = best.plan, metrics = best.metrics, gun = best.gun, score = best.score, tries = tries }
+end
+
+-- Can the player have `extra` more props? Sandbox's own rule (Player:CheckLimit) asked about the last of them: the
+-- PlayerCheckLimit hook (admin mods exempt people there) decides first, then sbox_maxprops (below 0: no limit).
+local function roomFor(ply, extra)
+	if extra <= 0 or (game and game.SinglePlayer and game.SinglePlayer()) then return true end
+	local max = cvars and cvars.Number and cvars.Number("sbox_maxprops", 0) or 0
+	local count = (ply.GetCount and ply:GetCount("props") or 0) + extra - 1
+	local verdict = hook and hook.Run and hook.Run("PlayerCheckLimit", ply, "props", count, max)
+	if verdict ~= nil then return verdict == true end
+	return max < 0 or count < max
+end
+
+function SS.BuriedText(depth)
+	return ("The wheels would sit %.0f into the ground: lift the hull at least that much (freeze it in the air) or lower Hull height."):format(depth)
+end
+
+-- ACF links (gearbox -> wheel) survive a redeploy: each new wheel is linked to the gearboxes that drove the old wheel
+-- nearest to it on the same side of the hull, and keeps that wheel's set torque axis. So a side that had every wheel
+-- driven stays fully driven at any new count, and one driven sprocket stays one driven wheel at that end. Read before
+-- the old wheels go (removing a wheel unlinks it). Without ACF there is nothing to carry.
+local function acfLinksOf(old, base, fwd, right)
+	local out = {}
+	for _, w in ipairs(old) do
+		local boxes = {}
+		for box in pairs(w.ACF_Gearboxes or {}) do
+			if IsValid(box) and box.Link then boxes[#boxes + 1] = box end
+		end
+		if #boxes > 0 then
+			local p = base:WorldToLocal(w:GetPos())
+			out[#out + 1] = { x = p:Dot(fwd), y = p:Dot(right), boxes = boxes,
+				axis = w.EntityMods and w.EntityMods.ACF_TorqueAxis }
+		end
+	end
+	return out
+end
+
+local function carryAcfLinks(carried, spawned, standIns, base, fwd, right)
+	if #carried == 0 then return 0 end
+	local made = 0
+	for i, e in ipairs(spawned) do
+		local p = base:WorldToLocal(standIns[i].pos)
+		local x, y = p:Dot(fwd), p:Dot(right)
+		local best, bestD
+		for _, c in ipairs(carried) do
+			if (c.y >= 0) == (y >= 0) then -- same side only
+				local d = math_abs(c.x - x)
+				if not bestD or d < bestD then best, bestD = c, d end
+			end
+		end
+		if best then
+			if best.axis and ACF and ACF.SetWheelTorqueAxis then pcall(ACF.SetWheelTorqueAxis, e, best.axis.Axis, best.axis.Sign) end
+			for _, box in ipairs(best.boxes) do
+				if IsValid(box) then
+					local okCall, linked = pcall(box.Link, box, e)
+					if okCall and linked then made = made + 1 end
+				end
+			end
+		end
+	end
+	return made
+end
+
+-- Deploy: replace this baseplate's old generated wheels with new ones and build on them. ply may be nil (self-test).
+-- Returns what SS.Build returns. Spawning stops, takes back what it made and says so if the player hits a prop limit.
+function SS.BuildGenerated(ply, base, cfg, onBuilt, onFailed)
+	local gen, err = SS.Generate(base, cfg)
+	if not gen then return nil, err end
+	if gen.buried > 0.5 then return nil, SS.BuriedText(gen.buried) end
+	if IsValid(ply) and not roomFor(ply, #gen.wheels - #gen.old) then
+		if ply.LimitHit then ply:LimitHit("props") end
+		return nil, ("Your prop limit has no room for %d more wheels."):format(#gen.wheels - #gen.old)
+	end
+	-- the model's look: its axle (thinnest axis) turned across the hull, measured once
+	local mn, mx = SS.WheelModelBounds(gen.model)
+	local tp, ty, tr = SSShape.turnFor(mn and SSShape.axleOf(mn, mx) or 2)
+	local spawned = {}
+	for _, stand in ipairs(gen.wheels) do
+		local e = ents.Create("prop_physics")
+		if not IsValid(e) then
+			for _, made in ipairs(spawned) do made:Remove() end
+			return nil, "The wheel could not be created."
+		end
+		e:SetModel(gen.model)
+		e:SetPos(stand.pos)
+		local _, ang = LocalToWorld(Vector(0, 0, 0), Angle(tp, ty, tr), stand.pos, stand.ang)
+		e:SetAngles(ang)
+		e:Spawn()
+		e:Activate()
+		SS.MakeSpherical(e, stand.r, stand.m)
+		construct.SetPhysProp(nil, e, 0, nil, { GravityToggle = true, Material = SS.WHEEL_MATERIAL }) -- tyre grip, kept in dupes
+		local po = e:GetPhysicsObject()
+		if IsValid(po) then po:EnableMotion(false) end -- held still until its suspension exists
+		duplicator.StoreEntityModifier(e, SSShape.MARK_MOD, { generated = true })
+		if IsValid(ply) then
+			if e.SetCreator then e:SetCreator(ply) end
+			if e.CPPISetOwner then e:CPPISetOwner(ply) end
+			if ply.AddCount then ply:AddCount("props", e) end
+			if ply.AddCleanup then ply:AddCleanup("props", e) end
+		end
+		spawned[#spawned + 1] = e
+	end
+	local fwdL, rightL = gen.frame[1], gen.frame[3]
+	local carried = acfLinksOf(gen.old, base, fwdL, rightL)
+	local relinked = carryAcfLinks(carried, spawned, gen.wheels, base, fwdL, rightL)
+	for _, e in ipairs(gen.old) do
+		-- removed entities only go at the end of the frame: stop them touching the new wheels right now
+		local po = e:GetPhysicsObject()
+		if IsValid(po) then po:EnableCollisions(false) end
+		e:SetNotSolid(true)
+		e:Remove()
+	end
+	local function built(p, r) -- the springs are there: let the wheels move
+		for _, e in ipairs(spawned) do
+			local po = IsValid(e) and e:GetPhysicsObject()
+			if IsValid(po) then po:EnableMotion(true) po:Wake() end
+		end
+		if relinked > 0 and p and p.warnings then
+			table.insert(p.warnings, 1, ("Kept the ACF links: %d gearbox links moved to the new wheels."):format(relinked))
+		end
+		if onBuilt then return onBuilt(p, r) end
+	end
+	local plan, res = SS.Build(ply, base, spawned, heldAsPlaced(cfg), built, onFailed,
+		{ exclude = gen.oldSet, frame = gen.frame, spawned = spawned, gone = gen.old })
+	if not plan then
+		for _, e in ipairs(spawned) do if IsValid(e) then e:Remove() end end
+		return nil, res
+	end
+	plan.gen = gen
+	return plan, res
 end
 
 -- Wheel masses set by the build ride along in dupes as the common "mass" modifier (the weight tools use the same name).

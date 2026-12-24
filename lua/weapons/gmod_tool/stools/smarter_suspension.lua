@@ -1,4 +1,6 @@
--- Smarter Suspension tool: right click the baseplate, left click the wheels, E + right click to build.
+-- Smarter Suspension tool: right click any part of the vehicle (the tool finds its baseplate and wheels), right click it
+-- again to build. Left click adds or removes a wheel; E + right click builds too.
+-- Shift + right click the baseplate instead and the tool makes the wheels itself (generated wheels).
 -- All maths and constraint building live in lua/smarter_suspension/ (server only).
 TOOL.Category = "Constraints"
 TOOL.Name = "#tool.smarter_suspension.name"
@@ -6,7 +8,7 @@ TOOL.Command = nil
 TOOL.ConfigName = ""
 -- the tool gun's top-left help box: one line per control (without this list it prints "#tool.<mode>.0")
 TOOL.Information = {
-	{ name = "right" }, { name = "left" }, { name = "right_use" }, { name = "reload" }, { name = "reload_use" },
+	{ name = "right" }, { name = "right_shift" }, { name = "left" }, { name = "right_use" }, { name = "reload" }, { name = "reload_use" },
 }
 
 TOOL.ClientConVar = {
@@ -17,7 +19,9 @@ TOOL.ClientConVar = {
 	up_limit = "0", cap_com = "0", droop_limit = "0",
 	override_constant = "0", override_damping = "0", override_preload = "-1",
 	manual = "", -- the advanced dropdowns the player opened (space separated); every other setting is automatic
-	show_labels = "1", show_geometry = "1", show_ghosts = "0", sounds = "1", crosshair = "1",
+	show_labels = "1", show_geometry = "1", show_ghosts = "0", sounds = "1", crosshair = "1", show_motion = "1", show_notes = "0",
+	-- generated wheels (only a baseplate picked): 0 = the tool decides (layout.lua)
+	gen_length = "0", gen_wheels = "0", gen_diameter = "0", gen_height = "0", gen_gap = "2", gen_row = "0",
 }
 
 local MODE = "smarter_suspension"
@@ -25,14 +29,33 @@ local SETTINGS = {
 	"advanced", "firmness", "axles", "wheel_ratio", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
 	"ride_offset", "arm_length", "spring_length", "radius", "flip_front", "swap_axes", "nocollide", "up_limit",
 	"cap_com", "droop_limit", "override_constant", "override_damping", "override_preload",
+	"gen_length", "gen_wheels", "gen_diameter", "gen_height", "gen_gap", "gen_row",
 }
 
 -- Notification kinds (same values as the client NOTIFY_* enums, plus 4 = suspension built).
 local N_GENERIC, N_ERROR, N_HINT, N_BUILT = 0, 1, 3, 4
 
+-- The preview's fields, in the order they are sent (see writeView and readView).
+local VIEW_VECS = { "fwd", "up", "right", "travelL", "armL", "comL", "baseComL" }
+local VIEW_NUMS = { "angle", "mass", "parts", "parented", "swing", "ratio", "wheelMass", "springLength", "rdamping",
+	"armLength", "armSide", "axles", "mu" }
+local STATION_NUMS = { "k", "c", "p", "m", "f", "z", "wm", "r" }
+-- generated wheels: the layout (layout.lua) and the hull box, in the hull frame (x forward, y right, z up)
+local GEN_NUMS = { "n", "d", "w", "height", "gap", "row", "ground", "x0", "x1", "y0", "y1", "z0", "z1", "match", "nextGain" }
+local writeView
+
 if SERVER then
 	util.AddNetworkString("SmarterSuspension_View")
 	util.AddNetworkString("SmarterSuspension_Notify")
+
+	-- Server owners: who may use the tool. An admin mod that speaks CAMI (ULX, SAM, sAdmin, ...) decides through the
+	-- "Smarter Suspension" privilege; without one, this setting does.
+	local access = CreateConVar("smarter_suspension_access", "0", { FCVAR_ARCHIVE, FCVAR_NOTIFY },
+		"Smarter Suspension: who may use the tool when no CAMI admin mod is installed (0 everyone, 1 admins, 2 superadmins)", 0, 2)
+	local PRIVILEGE = "Smarter Suspension"
+	if CAMI then
+		CAMI.RegisterPrivilege({ Name = PRIVILEGE, MinAccess = "user", Description = "Use the Smarter Suspension tool" })
+	end
 
 	-- Server owners: cap the wheels one build may take (each wheel gets up to 4 constraints). 0 = no cap.
 	local maxWheels = CreateConVar("smarter_suspension_max_wheels", "24", { FCVAR_ARCHIVE, FCVAR_NOTIFY },
@@ -45,12 +68,37 @@ if SERVER then
 		net.Send(ply)
 	end
 
+	local function allowed(ply)
+		if not IsValid(ply) then return false end
+		if CAMI and CAMI.PlayerHasAccess then
+			-- Always pass a callback: ULib calls it unconditionally (and errors without one); most admin mods call it
+			-- before returning, some only return the answer. An answer that comes later (or never) falls back to
+			-- smarter_suspension_access below, and an admin mod that errors cannot break the tool.
+			local answer
+			local okCall, ret = pcall(CAMI.PlayerHasAccess, ply, PRIVILEGE, function(has) answer = has end)
+			if okCall and answer == nil then answer = ret end
+			if answer ~= nil then return answer == true end
+		end
+		local need = access:GetInt()
+		if need >= 2 then return ply:IsSuperAdmin() end
+		if need == 1 then return ply:IsAdmin() end
+		return true
+	end
+
+	local function refuse(ply)
+		if allowed(ply) then return false end
+		notify(ply, "This server does not let you use Smarter Suspension.", N_ERROR)
+		return true
+	end
+
+	-- A prop protection addon (CPPI) has the final say, with its own rules for buddies and admins. Without one, a prop
+	-- someone else spawned is theirs.
 	local function canUse(ply, ent)
 		if not IsValid(ent) or ent:IsPlayer() or ent:IsWorld() then return false end
-		if CPPI and ent.CPPIGetOwner then
-			local owner = ent:CPPIGetOwner()
-			if IsValid(owner) and owner ~= ply then return false end
-		end
+		if CPPI and ent.CPPICanTool then return ent:CPPICanTool(ply, MODE) == true end
+		local owner
+		if CPPI and ent.CPPIGetOwner then owner = ent:CPPIGetOwner() elseif ent.GetCreator then owner = ent:GetCreator() end
+		if IsValid(owner) and owner ~= ply then return false end
 		return true
 	end
 
@@ -96,18 +144,43 @@ if SERVER then
 		return true
 	end
 
+	-- a build made on frozen props hangs in the air until the player frees them
+	local function frozen(e)
+		local po = IsValid(e) and e.GetPhysicsObject and e:GetPhysicsObject()
+		return IsValid(po) and not po:IsMoveable()
+	end
+	local function anyFrozen(stations)
+		for _, st in ipairs(stations) do if frozen(st.wheel) then return true end end
+		return false
+	end
+
 	function TOOL:SSBuild()
 		local ply = self:GetOwner()
-		if throttled(ply) then return false end
+		if refuse(ply) or throttled(ply) then return false end
 		if not self:SSCheckOwnership() then
 			notify(ply, "You do not own every selected prop.", N_ERROR)
 			return false
 		end
-		-- a rebuild, or a build too big for one tick, finishes on later ticks (see SS.Build), so report from the callback
-		local plan, result = SmarterSuspension.Build(ply, self.SSBase, self:SSWheels(), self:SSSettings(), function(p)
+		-- a rebuild, or a build too big for one tick, finishes on later ticks (see SS.Build), so report from the callback.
+		-- With only a baseplate picked, the tool makes the wheels itself (sv_core.lua SS.BuildGenerated).
+		if not IsValid(self.SSBase) then
+			notify(ply, "Right click your vehicle first (any part of it).", N_HINT)
+			return false
+		end
+		local wheels = self:SSWheels()
+		if #wheels == 0 and not self.SSGen then
+			notify(ply, "Left click the wheels first, or Shift + right click the baseplate to have the tool make them.", N_HINT)
+			return false
+		end
+		local build = #wheels == 0 and function(...) return SmarterSuspension.BuildGenerated(ply, self.SSBase, ...) end
+			or function(...) return SmarterSuspension.Build(ply, self.SSBase, wheels, ...) end
+		local plan, result = build(self:SSSettings(), function(p)
 			if not IsValid(ply) then return end
 			notify(ply, ("Suspension built: %d wheels, %d constraints (%d old wheel links replaced)%s.")
 				:format(#p.stations, p.created, p.removed, p.ticks > 2 and (", spread over %d ticks to spare the server"):format(p.ticks) or ""), N_BUILT)
+			if frozen(self.SSBase) or anyFrozen(p.stations) then
+				notify(ply, "Unfreeze it: hold the physgun, look at the hull and press R. Grabbing it frees only the part you grab.", N_HINT)
+			end
 			if p.links then
 				notify(ply, "Wheels linked: each side spins with its hub wheel (the middle one, or the rearmost when the side "
 					.. "has an even count). Drive the hub wheels.", N_HINT)
@@ -128,14 +201,92 @@ if SERVER then
 		return true
 	end
 
-	function TOOL:SSRemove()
+	-- Finds the best settings for the picked vehicle and puts them in the player's menu; the preview then shows them and
+	-- Build uses them. One try per tick, so a big contraption never stalls the server.
+	function TOOL:SSOptimize()
 		local ply = self:GetOwner()
-		if throttled(ply) then return false end
+		if refuse(ply) or throttled(ply) then return false end
+		local base = self.SSBase
+		if not IsValid(base) then
+			notify(ply, "Right click the baseplate first, then optimize.", N_HINT)
+			return false
+		end
+		if self.SSTuning then return false end
+		local wheels = self:SSWheels()
+		if #wheels == 0 and not self.SSGen then
+			-- only the baseplate: its own wheels if it has some already, else the ones the tool would make
+			local own = {}
+			if #SmarterSuspension.GeneratedWheels(base) == 0 then own = SmarterSuspension.WheelsOf(base) end
+			if #own >= 2 then
+				self.SSList = own
+				wheels = self:SSWheels()
+			else
+				self.SSGen = true
+			end
+			self.SSForce = true
+		elseif #wheels == 1 then
+			notify(ply, "Select at least two wheels (left click).", N_HINT)
+			return false
+		end
 		if not self:SSCheckOwnership() then
 			notify(ply, "You do not own every selected prop.", N_ERROR)
 			return false
 		end
-		local removed = SmarterSuspension.Remove(self.SSBase, self:SSWheels())
+		local cap = maxWheels:GetInt()
+		if cap > 0 and #wheels > cap then
+			notify(ply, ("This server allows at most %d wheels per suspension."):format(cap), N_ERROR)
+			return false
+		end
+		local list = {}
+		for i, w in ipairs(wheels) do list[i] = w end
+		local cfg = self:SSSettings()
+		local co = coroutine.create(function()
+			return SmarterSuspension.Optimize(base, #list > 0 and list or nil, cfg, coroutine.yield)
+		end)
+		self.SSTuning = true
+		local function step()
+			if not IsValid(ply) then self.SSTuning = nil return end
+			local okRun, res, err = coroutine.resume(co)
+			if okRun and coroutine.status(co) ~= "dead" then timer.Simple(0, step) return end
+			self.SSTuning = nil
+			if not okRun then ErrorNoHalt("Smarter Suspension: " .. tostring(res) .. "\n") end
+			if not okRun or not res then
+				notify(ply, okRun and err or "Could not optimize this vehicle.", N_ERROR)
+				return
+			end
+			for k, v in pairs(res.set) do ply:ConCommand("smarter_suspension_" .. k .. ' "' .. v .. '"') end
+			self.SSForce = true
+			notify(ply, ("Optimized for a steady gun: Firmness %d, Travel angle %d, leans %.1f deg in hard turns. Build to use it.")
+				:format(res.set.firmness, res.set.travel_angle, res.metrics.lean), N_GENERIC)
+			if res.set.wheel_ratio > 0 then
+				notify(ply, ("Build will set each wheel to %.0f kg: it steadies this hull."):format(res.plan.stations[1].wheelMass), N_HINT)
+			end
+		end
+		step()
+		return true
+	end
+
+	function TOOL:SSRemove()
+		local ply = self:GetOwner()
+		if refuse(ply) or throttled(ply) then return false end
+		if not self:SSCheckOwnership() then
+			notify(ply, "You do not own every selected prop.", N_ERROR)
+			return false
+		end
+		local wheels = self:SSWheels()
+		if #wheels == 0 and IsValid(self.SSBase) then -- only the baseplate: take its generated wheels away
+			local gone = SmarterSuspension.GeneratedWheels(self.SSBase)
+			SmarterSuspension.CancelBuild(self.SSBase)
+			if #gone == 0 then
+				notify(ply, "No wheels made by this tool here. Left click your wheels, then remove.", N_HINT)
+				return false
+			end
+			for _, w in ipairs(gone) do w:Remove() end
+			notify(ply, ("Removed %d generated wheels and their suspension."):format(#gone))
+			self.SSForce = true
+			return true
+		end
+		local removed = SmarterSuspension.Remove(self.SSBase, wheels)
 		notify(ply,("Removed %d suspension constraints (wheel to baseplate and wheel to wheel)."):format(removed))
 		self.SSForce = true
 		return removed > 0
@@ -143,6 +294,8 @@ if SERVER then
 
 	function TOOL:SSClear()
 		self.SSBase = nil
+		self.SSGen = false
+		self.SSFound = false
 		self.SSList = {}
 		self.SSForce = true
 	end
@@ -153,14 +306,63 @@ if SERVER then
 		return math.Round(v * m) / m
 	end
 
+	-- The preview travels as a fixed sequence of fields (readView on the client reads the same order), never as a table.
+	local function wNum(v) net.WriteDouble(v or 0) end
+	local function wVec(v) wNum(v.x) wNum(v.y) wNum(v.z) end
+	local function wOpt(v) net.WriteBool(v ~= nil) if v ~= nil then wNum(v) end end
+	writeView = function(v)
+		net.WriteUInt(v.base, 16)
+		net.WriteUInt(#v.wheels, 16)
+		for _, e in ipairs(v.wheels) do net.WriteUInt(e, 16) end
+		net.WriteBool(v.error ~= nil)
+		if v.error then net.WriteString(v.error) end
+		net.WriteBool(v.fwd ~= nil)
+		if not v.fwd then return end
+		for _, k in ipairs(VIEW_VECS) do wVec(v[k]) end
+		for _, k in ipairs(VIEW_NUMS) do wNum(v[k]) end
+		net.WriteUInt(#v.warnings, 16)
+		for _, w in ipairs(v.warnings) do net.WriteString(w) end
+		net.WriteUInt(#v.notes, 16)
+		for _, w in ipairs(v.notes) do net.WriteString(w) end
+		net.WriteBool(v.links ~= nil)
+		if v.links then
+			net.WriteUInt(#v.links, 16)
+			for _, l in ipairs(v.links) do net.WriteUInt(l[1], 16) net.WriteUInt(l[2], 16) end
+		end
+		net.WriteBool(v.gen ~= nil)
+		if v.gen then
+			for _, k in ipairs(GEN_NUMS) do wNum(v.gen[k]) end
+			net.WriteString(v.gen.model or "")
+		end
+		net.WriteUInt(#v.stations, 16)
+		for _, st in ipairs(v.stations) do
+			net.WriteUInt(st.e, 16)
+			wVec(st.cL)
+			for _, k in ipairs(STATION_NUMS) do wNum(st[k]) end
+			wOpt(st.ul) wOpt(st.dl)
+		end
+	end
+
 	-- Compact, rounded preview for the owner's HUD; only sent when it changes.
 	function TOOL:SSView()
 		local wheels = self:SSWheels()
 		local view = { wheels = {}, base = IsValid(self.SSBase) and self.SSBase:EntIndex() or 0 }
 		for i, w in ipairs(wheels) do view.wheels[i] = w:EntIndex() end
-		if view.base == 0 or #wheels < 2 then return view end
-		local plan, err = SmarterSuspension.Plan(self.SSBase, wheels, self:SSSettings())
+		if view.base == 0 or #wheels == 1 or (#wheels == 0 and not self.SSGen) then return view end
+		local plan, err
+		if #wheels == 0 then -- only a baseplate: preview the wheels the tool would make
+			plan, err = SmarterSuspension.PlanGenerated(self.SSBase, self:SSSettings())
+		else
+			plan, err = SmarterSuspension.Plan(self.SSBase, wheels, self:SSSettings())
+		end
 		if not plan then view.error = err return view end
+		view.mu = plan.mu and round(plan.mu, 3) or 0 -- the wheels' tyre friction (handling.lua); 0: unknown
+		if plan.gen then
+			local g, b = plan.gen.lay, plan.gen.box
+			view.gen = { n = g.n, d = round(g.d, 1), w = round(g.w, 1), height = round(g.height, 1), gap = round(g.gap, 1),
+				row = round(g.row, 1), ground = round(g.ground, 1), x0 = round(b.x0, 1), x1 = round(b.x1, 1),
+				y0 = round(b.y0, 1), y1 = round(b.y1, 1), z0 = round(b.z0, 1), z1 = round(b.z1, 1), model = plan.gen.model }
+		end
 		view.fwd, view.up, view.right = plan.forward, plan.up, plan.right
 		view.travelL, view.armL = round(plan.travelL, 4), round(plan.armL, 4)
 		view.angle, view.comL, view.baseComL = round(plan.angle, 1), round(plan.comL, 1), round(plan.baseComL, 1)
@@ -169,14 +371,14 @@ if SERVER then
 		view.ratio, view.wheelMass = round(plan.ratio, 2), round(plan.wheelMass, 0)
 		view.springLength, view.rdamping = plan.springLength, round(plan.rdamping, 2)
 		view.armLength, view.armSide = plan.armLength, plan.angle >= 0 and -1 or 1
-		view.warnings = plan.warnings
+		view.warnings, view.notes = plan.warnings, plan.notes
 		view.axles, view.links = plan.axles, plan.links
 		view.stations = {}
 		for i, st in ipairs(plan.stations) do
 			view.stations[i] = {
 				e = st.wheel:EntIndex(), cL = round(st.centerL, 1),
 				k = round(st.constant, 0), c = round(st.damping, 0), p = round(st.preload, 2),
-				m = round(st.massShare, 0), f = round(st.frequency, 2), z = round(st.zeta, 2),
+				m = st.load > 0 and round(st.massShare, 0) or 0, f = round(st.frequency, 2), z = round(st.zeta, 2),
 				wm = round(st.wheelMass, 0), r = round(st.radius, 1), ul = st.upLimit and round(st.upLimit, 1),
 				dl = st.droopLimit and round(st.droopLimit, 1),
 			}
@@ -194,13 +396,13 @@ if SERVER then
 		if key == self.SSLastKey then return end
 		self.SSLastKey = key
 		net.Start("SmarterSuspension_View")
-		net.WriteTable(view)
+		writeView(view)
 		net.Send(self:GetOwner())
 	end
 
 	function TOOL:LeftClick(trace)
 		local ent, ply = trace.Entity, self:GetOwner()
-		if not canUse(ply, ent) then return false end
+		if refuse(ply) or not canUse(ply, ent) then return false end
 		if ent == self.SSBase then
 			notify(ply, "That is the baseplate. Left click wheels only.", N_HINT)
 			return false
@@ -218,7 +420,11 @@ if SERVER then
 			notify(ply, ("This server allows at most %d wheels per suspension."):format(cap), N_ERROR)
 			return false
 		end
+		if #wheels == 0 and not IsValid(self.SSBase) then
+			notify(ply, "Picked as a wheel. If that is the hull, left click it again and right click it instead.", N_HINT)
+		end
 		wheels[#wheels + 1] = ent
+		self.SSGen = false -- picking wheels by hand: no generated ones
 		self.SSForce = true
 		return true
 	end
@@ -227,17 +433,43 @@ if SERVER then
 		local ply = self:GetOwner()
 		if ply:KeyDown(IN_USE) then return self:SSBuild() end
 		local ent = trace.Entity
+		if refuse(ply) or not canUse(ply, ent) then return false end
+		-- any part of the vehicle will do: the hull a noob sees is parented armour, the baseplate hides inside it
+		ent = SmarterSuspension.FindBase(ent)
 		if not canUse(ply, ent) then return false end
-		if IsValid(ent:GetParent()) then
-			notify(ply, "That prop is parented. Pick the physical baseplate.", N_ERROR)
-			return false
+		local wheels, shift = self:SSWheels(), ply:KeyDown(IN_SPEED)
+		local ready = self.SSGen or #wheels >= 2
+		if ent == self.SSBase and ready and (self.SSGen or not shift) then
+			if CurTime() < (self.SSPicked or 0) + 0.4 then return false end -- a double click only picks
+			return self:SSBuild()
 		end
-		local wheels = self:SSWheels()
 		for i = #wheels, 1, -1 do
-			if wheels[i] == ent then table.remove(wheels, i) end
+			-- wheels the tool found for another vehicle go with it; hand-picked ones stay
+			if wheels[i] == ent or (self.SSFound and ent ~= self.SSBase) then table.remove(wheels, i) end
 		end
-		self.SSBase = ent
+		self.SSBase, self.SSFound, self.SSPicked = ent, self.SSFound and #wheels > 0, CurTime()
 		self.SSForce = true
+		-- Shift: the tool makes this baseplate's wheels (generated). Plain: it finds the player's own, unless picked by hand
+		self.SSGen = shift or (#wheels == 0 and #SmarterSuspension.GeneratedWheels(ent) > 0)
+		if self.SSGen then
+			if #wheels > 0 then
+				notify(ply, ("Your %d picked wheels were let go: the tool makes its own here. To use yours, press R, then right click the vehicle without Shift."):format(#wheels), N_HINT)
+			end
+			for i = #wheels, 1, -1 do table.remove(wheels, i) end
+			notify(ply, "The tool makes these wheels. Right click again to build.", N_HINT)
+			return true
+		end
+		if #wheels > 0 then return true end
+		local own = SmarterSuspension.FindWheels(ent, function(e) return canUse(ply, e) end)
+		local cap = maxWheels:GetInt()
+		if #own < 2 then
+			notify(ply, "No wheels found on it. Shift + right click and the tool makes them, or left click your own.", N_HINT)
+		elseif cap > 0 and #own > cap then
+			notify(ply, ("This server allows at most %d wheels per suspension."):format(cap), N_ERROR)
+		else
+			self.SSList, self.SSFound = own, true
+			notify(ply, ("Found your %d wheels. Right click again to build. Wrong wheel? Left click it."):format(#own), N_HINT)
+		end
 		return true
 	end
 
@@ -259,24 +491,59 @@ if SERVER then
 		end
 	end
 	concommand.Add("smarter_suspension_build", withTool(function(t) t:SSBuild() end))
+	concommand.Add("smarter_suspension_optimize", withTool(function(t) t:SSOptimize() end))
 	concommand.Add("smarter_suspension_remove", withTool(function(t) t:SSRemove() end))
 	concommand.Add("smarter_suspension_clear", withTool(function(t) t:SSClear() end))
 end
 
 if CLIENT then
-	language.Add("tool.smarter_suspension.name", "Smarter Suspension")
-	language.Add("tool.smarter_suspension.desc", "Builds a level, damped elastic suspension from your contraption's real masses")
-	language.Add("tool.smarter_suspension.right", "Pick the baseplate (a physical prop, not parented)")
-	language.Add("tool.smarter_suspension.left", "Add or remove a wheel")
-	language.Add("tool.smarter_suspension.right_use", "Build the suspension")
-	language.Add("tool.smarter_suspension.reload", "Clear the selection")
-	language.Add("tool.smarter_suspension.reload_use", "Remove the suspension from the selected wheels")
+	local L = SmarterSuspensionFX and SmarterSuspensionFX.L or function(t) return t end -- translations (lang.lua)
+	language.Add("tool.smarter_suspension.name", L("Smarter Suspension"))
+	language.Add("tool.smarter_suspension.desc", L("Builds a level, damped elastic suspension from your contraption's real masses"))
+	language.Add("tool.smarter_suspension.right", L("Pick your vehicle (any part of it). Again: build"))
+	language.Add("tool.smarter_suspension.right_shift", L("Shift: pick it and let the tool make the wheels"))
+	language.Add("tool.smarter_suspension.left", L("Add or remove a wheel"))
+	language.Add("tool.smarter_suspension.right_use", L("Build the suspension"))
+	language.Add("tool.smarter_suspension.reload", L("Clear the selection"))
+	language.Add("tool.smarter_suspension.reload_use", L("Remove the suspension from the selected wheels"))
 
 	-- All drawing lives in lua/smarter_suspension/cl_fx.lua (global SmarterSuspensionFX).
 	local function fx() return SmarterSuspensionFX end
 	local view = {}
+	local function rNum() return net.ReadDouble() end
+	local function rVec() return Vector(rNum(), rNum(), rNum()) end
+	local function rOpt() if net.ReadBool() then return rNum() end end
+	local function readView()
+		local v = { base = net.ReadUInt(16), wheels = {} }
+		for i = 1, net.ReadUInt(16) do v.wheels[i] = net.ReadUInt(16) end
+		if net.ReadBool() then v.error = net.ReadString() end
+		if not net.ReadBool() then return v end
+		for _, k in ipairs(VIEW_VECS) do v[k] = rVec() end
+		for _, k in ipairs(VIEW_NUMS) do v[k] = rNum() end
+		v.warnings = {}
+		for i = 1, net.ReadUInt(16) do v.warnings[i] = net.ReadString() end
+		v.notes = {}
+		for i = 1, net.ReadUInt(16) do v.notes[i] = net.ReadString() end
+		if net.ReadBool() then
+			v.links = {}
+			for i = 1, net.ReadUInt(16) do v.links[i] = { net.ReadUInt(16), net.ReadUInt(16) } end
+		end
+		if net.ReadBool() then
+			v.gen = {}
+			for _, k in ipairs(GEN_NUMS) do v.gen[k] = rNum() end
+			v.gen.model = net.ReadString()
+		end
+		v.stations = {}
+		for i = 1, net.ReadUInt(16) do
+			local st = { e = net.ReadUInt(16), cL = rVec() }
+			for _, k in ipairs(STATION_NUMS) do st[k] = rNum() end
+			st.ul, st.dl = rOpt(), rOpt()
+			v.stations[i] = st
+		end
+		return v
+	end
 	net.Receive("SmarterSuspension_View", function()
-		view = net.ReadTable()
+		view = readView()
 		if fx() then fx().SetView(view) end
 	end)
 	net.Receive("SmarterSuspension_Notify", function()
@@ -320,7 +587,40 @@ if CLIENT then
 
 	-- What each value will do, in a few plain words (shown live under the slider). Keep each under ~34 characters.
 	local function on(name) local cv = GetConVar("smarter_suspension_" .. name) return cv and cv:GetBool() end
+	-- Generated wheels: 0 means automatic, and the slider says what the tool chose (the server's plan of the hull you
+	-- picked) or, with nothing picked yet, how it will choose.
+	local function gen() local v = fx() and fx().view return v and v.gen end
+	local function ownWheels() local v = fx() and fx().view return v and not v.gen and v.wheels and #v.wheels > 0 end
 	local SAY = {
+		gen_length = function(v)
+			local g = gen()
+			if v <= 0 then return g and ("Auto: %d long, under the weight"):format(g.row) or "Auto: 85% of the hull, steady" end
+			return ("Track %d long on the ground"):format(v)
+		end,
+		gen_wheels = function(v)
+			local g = gen()
+			local m = g and g.match and (" %d%% like a track"):format(g.match * 100 + 0.5) or ""
+			if v < 1 then return g and ("Auto: %d a side,"):format(g.n) .. m or "Auto: 5 when they fit" end
+			return ("%d a side,"):format(v) .. m
+		end,
+		gen_diameter = function(v)
+			local g = gen()
+			if v <= 0 then return g and ("Auto: %d across"):format(g.d) or "Auto: from the hull's size" end
+			return ("%d across"):format(v)
+		end,
+		gen_height = function(v)
+			local g = gen()
+			if v <= 0 then return g and ("Auto: hull %d above ground"):format(g.height) or "Auto: from the wheel size" end
+			return ("Hull bottom %d above ground"):format(v)
+		end,
+		gen_gap = function(v)
+			if v >= 0 then return ("Wheels %d out from the hull sides"):format(v) end
+			return ("Wheels %d under the hull"):format(-v)
+		end,
+		gen_row = function(v)
+			if v <= 0 then return "Auto: matches a track's turning" end
+			return ("Wheels span %d%% of the hull length"):format(v)
+		end,
 		firmness = function(v)
 			local mo = fx() and fx().Motion
 			local tail = mo and (": leans %.1f\194\176 in hard turns"):format(mo.targetLean(v)) or ""
@@ -355,6 +655,7 @@ if CLIENT then
 		travel_angle = function(v)
 			if on("auto_angle") then return "Set from the design bump height" end
 			if v <= 0 then return "Straight up and down" end
+			if v > 20 then return "Steep: driven wheels shake" end
 			return v < 15 and "Rises slightly backwards" or "Rises backwards (trailing arms)"
 		end,
 		bump_height = function()
@@ -362,8 +663,11 @@ if CLIENT then
 		end,
 		radius = function(v) return v <= 0 and "Auto: measured from each wheel" or "Same radius for every wheel" end,
 		wheel_ratio = function(v)
-			if v <= 0 then return "Off: keeps your wheel masses" end
 			local view = fx() and fx().view or {}
+			if v <= 0 then
+				local st = view.gen and view.stations and view.stations[1]
+				return st and st.wm and ("Auto: %d kg each"):format(st.wm) or "Off: keeps your wheel masses"
+			end
 			if view.mass and view.wheels and #view.wheels > 0 then
 				local kg = math.max(1, view.mass / #view.wheels / v)
 				if v > 5 then return ("%.0f kg each: light, may chatter"):format(kg) end
@@ -387,7 +691,11 @@ if CLIENT then
 		override_preload = function(v) return v < 0 and "Auto: holds your ride height" or "Fixed: ride height may change" end,
 	}
 	local function rideSlider(cp, label, name, lo, hi, dec)
-		return slider(cp, label, "smarter_suspension_" .. name, lo, hi, dec, SAY[name])
+		local say = SAY[name]
+		if name:sub(1, 4) == "gen_" then -- these shape only the wheels the tool makes
+			say = function(v) return ownWheels() and "Not used with your own wheels" or SAY[name](v) end
+		end
+		return slider(cp, label, "smarter_suspension_" .. name, lo, hi, dec, say)
 	end
 
 	local function check(cp, label, cvar)
@@ -397,7 +705,9 @@ if CLIENT then
 
 	-- Explanations live in each control's hover tooltip, never as text blocks in the menu.
 	local function tip(p, text)
-		if p and p.SetTooltip and text then p:SetTooltip(text) p.ssTip = true end
+		if not (p and p.SetTooltip and text) then return p end
+		if fx() and fx().Tip then fx().Tip(p, text) else p:SetTooltip(text) end
+		p.ssTip = true
 		return p
 	end
 
@@ -436,6 +746,11 @@ if CLIENT then
 			"The springs, arms and axle bearings drawn on your vehicle. Corner brackets, click rings and the aim card stay on either way.")
 		tip(check(cp, "Ghost wheels at the travel limits", "smarter_suspension_show_ghosts"),
 			"A see-through copy of the aimed wheel at the top and bottom of its travel.")
+		tip(check(cp, "Ghost hull plays the motion preview", "smarter_suspension_show_motion"),
+			"A see-through copy of your hull bumps, leans and dives in place on your settings, like the menu preview.")
+		tip(check(cp, "Show tuning notes", "smarter_suspension_show_notes"),
+			"What the tool worked around for you, like eased damping or old axles it will replace. Problems you need to fix "
+			.. "always show.")
 		tip(check(cp, "Interface sounds", "smarter_suspension_sounds"), "Half-Life menu clicks and beeps.")
 		tip(check(cp, "Half-Life style crosshair while this tool is out", "smarter_suspension_crosshair"),
 			"Swaps the crosshair for a Half-Life style one while this tool is out.")
@@ -461,20 +776,26 @@ if CLIENT then
 		local cv = GetConVar("smarter_suspension_advanced")
 		local advanced = cv and cv:GetBool()
 		tip(button(cp, "Build suspension", "smarter_suspension_build", true),
-			"Right click the baseplate, left click every wheel, then press this (or E + right click). Place the wheels "
-			.. "where you want them first: the suspension holds that height. Mass is read from everything physically "
-			.. "constrained to the baseplate; parented props are ignored. Dupe with AdvDupe2.")
+			"No wheels yet: Shift + right click the baseplate, then press this (or E + right click). The tool makes the wheels "
+			.. "you see in the world and builds the suspension, even in midair. Your own wheels: right click the vehicle, "
+			.. "check the wheels it found, then press this; they stay where they are. Mass is read from everything physically constrained to the baseplate; "
+			.. "parented props are ignored. Dupe with AdvDupe2.")
+		tip(button(cp, "Optimize suspension for baseplate", "smarter_suspension_optimize"),
+			"Pick the baseplate (and your wheels, if you placed them), press this, then Build. Tries the whole Firmness range on your vehicle's real weight, "
+			.. "balance and wheels, and sets the menu to what holds a gun steadiest over rough ground, a hard turn and a hard stop. Every "
+			.. "other tuning setting goes back to automatic. Ride height, wheel type, wheel size and hull height stay yours.")
 		tip(button(cp, "Remove suspension from selected wheels", "smarter_suspension_remove"),
-			"Takes this tool's constraints off the selected wheels and puts back their old masses (or E + Reload).")
+			"Takes this tool's constraints off the selected wheels and puts back their old masses (or E + Reload). With only "
+			.. "the baseplate picked, removes the wheels the tool made for it.")
 
 		section(cp, "01", "Ride")
 		tip(rideSlider(cp, "Firmness", "firmness", 0, 100, 0),
-			"How far the hull may lean in a hard turn. Soft soaks up bumps, firm stays flat for aiming on the move. The "
-			.. "springs, damping and front/rear balance are solved from your vehicle's weight, height and wheel spread.")
+			"How far the hull may lean in a hard turn. For a steady gun on rough ground about 30 is best on most vehicles; firmer "
+			.. "leans less but kicks the gun over every bump. The springs, damping and front/rear balance are solved from your vehicle's weight, height and wheel spread.")
 		tip(rideSlider(cp, "Ride height", "ride_offset", -20, 20, 1), "Raise (+) or lower (-) the hull from where you built it.")
 		tip(rideSlider(cp, "Travel angle (deg)", "travel_angle", 0, 45, 1),
-			"0: the wheels move straight up and down. Above 0 they rise backwards, like trailing arms, and climb kerbs and "
-			.. "steps more easily.")
+			"0: the wheels move straight up and down. Above 0 they rise backwards, like trailing arms, climb steps "
+			.. "more easily and kick a gun less. Driven backwards it kicks more: use 0 if you reverse a lot.")
 
 		section(cp, "02", "Wheels")
 		tip(choice(cp, "Tank", "smarter_suspension_axles", 1),
@@ -487,15 +808,31 @@ if CLIENT then
 			"No axle bearings: your own steering or axle constraints must hold each wheel upright.")
 
 		tip(rideSlider(cp, "Wheel mass", "wheel_ratio", 0, 10, 1),
-			"0 keeps your wheel masses. Above 0, Build gives every wheel the hull's weight per wheel divided by this ratio: "
+			"0 keeps your wheel masses (wheels the tool makes get a fitting one). Above 0, Build gives every wheel the hull's weight per wheel divided by this ratio: "
 			.. "about 2 to 2.5 is the sweet spot, above 5 they chatter, below 1 bumps shove the hull. Undo puts the old "
 			.. "masses back.")
+
+		-- Shift + right click the baseplate and the tool makes the wheels: these set them (0 = automatic).
+		section(cp, "03", "Wheels the tool makes")
+		tip(rideSlider(cp, "Track length", "gen_length", 0, 1500, 0),
+			"Shift + right click the baseplate to use these. The length of track the tool's wheels stand in for, on "
+			.. "the ground; the wheels go where they drive like that track. 0: 85% of the hull, centred under the weight and "
+			.. "set so it cannot tip before it slides.")
+		tip(rideSlider(cp, "Wheels per side", "gen_wheels", 0, 18, 0),
+			"Wheels along the track. More act more like a real track, with quickly shrinking returns: 3 a side act 86% like "
+			.. "it, 5 act 91%, 7 act 93%, 9 act 95%. An even count drives exactly like the odd count below it. 0: the "
+			.. "fewest that act like the track (5 when they fit).")
+		tip(rideSlider(cp, "Wheel size", "gen_diameter", 0, 400, 0),
+			"Diameter of the wheels the tool makes (spheres, like the Make Spherical tool), 8 to 400. Bigger climbs higher "
+			.. "steps (about a quarter of the radius); grip is the same at any size. 0: about half the hull's height.")
+		tip(rideSlider(cp, "Hull height", "gen_height", 0, 150, 0),
+			"How high the hull's bottom stands above the ground on the wheels the tool makes. 0: from the wheel size.")
 
 		tip(check(cp, "Show every setting (advanced)", "smarter_suspension_advanced"),
 			"Every other setting as a dropdown. Closed, the tool works it out; open one to set it yourself.")
 		if not advanced then return end
 
-		section(cp, "03", "Springs")
+		section(cp, "04", "Springs")
 		knob(cp, "frequency", "Bounce frequency",
 			"Open to set the bounce rate yourself instead of from Firmness. Higher leans and dives less but rides harder: "
 			.. "watch LEAN and DIVE in the preview.",
@@ -512,7 +849,7 @@ if CLIENT then
 			"Automatic: every wheel bounces at the same rate. Ticked: the same spring on every wheel, preload follows the load.",
 			function() return check(cp, "Equal spring constants", "smarter_suspension_equal_stiffness") end)
 
-		section(cp, "04", "Geometry")
+		section(cp, "05", "Geometry")
 		knob(cp, "bump_angle", "Travel angle from bump height",
 			"Open to replace the Travel angle slider with the angle that clears this bump height for your wheel size.",
 			function() return rideSlider(cp, "", "bump_height", 0, 40, 1) end)
@@ -533,8 +870,15 @@ if CLIENT then
 			"Automatic: on, so wheels never snag on the hull or rub each other (rubbing tilts a hull with a travel angle). "
 			.. "Open to turn it off when wheels must touch the hull.",
 			function() return check(cp, "No-collide wheels with baseplate and each other", "smarter_suspension_nocollide") end)
+		knob(cp, "gen_gap", "Wheel gap",
+			"How far the wheels the tool makes sit out from the hull's sides. Automatic: 2 out from the baseplate and the props held to it, under parented armour. Open: from the full outline, armour included; below 0 they tuck under the hull.",
+			function() return rideSlider(cp, "", "gen_gap", -60, 60, 0) end)
+		knob(cp, "gen_row", "Row length",
+			"How much of the hull's length the wheels the tool makes cover, front wheel to back wheel. Automatic: spaced "
+			.. "so they resist turning and tipping as much as a track along 85% of the hull would (README: Handling).",
+			function() return rideSlider(cp, "", "gen_row", 30, 120, 0) end)
 
-		section(cp, "05", "Travel limits (+1 rope each)")
+		section(cp, "06", "Travel limits (+1 rope each)")
 		knob(cp, "bump_stop", "Bump stop",
 			"Automatic: off. Stops a wheel rising past a height; limits only stop the extremes, not the ride in between.",
 			function()
@@ -545,7 +889,7 @@ if CLIENT then
 		knob(cp, "droop", "Droop", "Automatic: off. Limits how far a wheel can drop.",
 			function() return rideSlider(cp, "", "droop_limit", 0, 100, 1) end)
 
-		section(cp, "06", "Manual overrides (all wheels)")
+		section(cp, "07", "Manual overrides (all wheels)")
 		knob(cp, "override_constant", "Spring constant", "Automatic: from the mass and bounce rate. Open for the same spring on every wheel.",
 			function() return rideSlider(cp, "", "override_constant", 0, 200000, 0) end)
 		knob(cp, "override_damping", "Damper", "Automatic: from the mass and damping, capped so light wheels do not shake. Open: not capped.",
@@ -553,7 +897,7 @@ if CLIENT then
 		knob(cp, "override_preload", "Preload", "Automatic: holds your ride height. A fixed preload may change it.",
 			function() return rideSlider(cp, "", "override_preload", -1, 50, 1) end)
 
-		display(cp, "07")
+		display(cp, "08")
 	end
 
 	local buildPanel = TOOL.BuildCPanel

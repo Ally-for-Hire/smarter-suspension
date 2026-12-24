@@ -26,8 +26,8 @@ for _, path in ipairs(lua) do
 	code[path] = read(path)
 	bytes = bytes + #code[path]
 end
-ok(bytes < 200000, "the shipped Lua is " .. bytes .. " bytes, not under 200 KB")
-for _, page in ipairs(PAGES) do ok(page[2]:find("under 200 KB", 1, true), page[1] .. " says 'under 200 KB'") end
+ok(bytes < 450000, "the shipped Lua is " .. bytes .. " bytes, not under 450 KB")
+for _, page in ipairs(PAGES) do ok(page[2]:find("under 450 KB", 1, true), page[1] .. " says 'under 450 KB'") end
 
 -- server limits quoted on the pages
 local all = {}
@@ -49,6 +49,13 @@ for path, src in pairs(code) do
 	end
 end
 ok(code["lua/smarter_suspension/cl_fx.lua"]:find("hook%.Add"), "control: the hook pattern finds the client hooks")
+
+-- a new player's first instructions must work: only Shift + right click makes wheels (tests/test_abuse.lua)
+for _, p in ipairs({ "README.md", "docs/workshop_description.txt" }) do
+	local h = io.open(p) local text = h:read("*a") h:close()
+	ok((text:find("Shift + right click", 1, true) or 1e9) < 1800, p .. " opens with Shift + right click")
+	ok(not text:lower():find("deploy", 1, true), p .. " says build, not deploy")
+end
 
 -- the Development section names every test, and every test and self-test marker it names exists
 local dev = readme:match("\n## Development\n(.-)\n## ") or ""

@@ -1,4 +1,4 @@
--- Headless check of lua/autorun/smarter_suspension_copies.lua (run: luajit tests/test_copies.lua from the repo root):
+-- Headless check of lua/smarter_suspension/copies.lua (run: luajit tests/test_copies.lua from the repo root):
 -- it warns only when the Workshop copy is mounted and a garrysmod/addons folder holds the tool too.
 local said, addons, dirs, has
 engine = { GetAddons = function() return addons end }
@@ -14,7 +14,7 @@ local fails, checks = 0, 0
 local function ok(c, msg) checks = checks + 1 if not c then fails = fails + 1 print("FAIL " .. msg) end end
 local function run(a, d, h)
 	said, addons, dirs, has = nil, a, d, h or {}
-	dofile("lua/autorun/smarter_suspension_copies.lua")
+	dofile("lua/smarter_suspension/copies.lua")
 	return said
 end
 local dev = { ["addons/smarter_suspension/lua/smarter_suspension/sv_core.lua"] = true }
@@ -28,7 +28,7 @@ ok(run({ { wsid = 3849234832, mounted = true } }, { "zip_copy" },
 	{ ["addons/zip_copy/lua/smarter_suspension/sv_core.lua"] = true }):find("zip_copy", 1, true), "numeric wsid, any folder name")
 engine.GetAddons = function() error("no addons API") end
 said = nil
-dofile("lua/autorun/smarter_suspension_copies.lua")
+dofile("lua/smarter_suspension/copies.lua")
 ok(said == nil, "an engine error stays quiet")
 
 print(("%d checks, %d failures"):format(checks, fails))

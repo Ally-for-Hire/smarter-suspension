@@ -1,7 +1,105 @@
 # Changelog
 
-## Unreleased
+## 1.10.0
 
+- **Spanish and Simplified Chinese.** Every menu, HUD and message text, chosen by Garry's Mod's language setting like Russian.
+  Traditional Chinese players get the Simplified text. Two sentences that still showed in English in Russian are fixed (wheels
+  per side, and the flip note with the tyres' grip).
+- **Readable tooltips.** Long hover texts ran off the screen as one line; they now wrap. The motion preview has one too.
+- **Two right clicks, on any part of the vehicle.** The first finds the baseplate (parented armour is no longer refused)
+  and the wheels you placed on it; the second builds. Left click still adds or leaves out a wheel, Shift + right click
+  still has the tool make the wheels, and E + right click still builds.
+- **Speaks up where new players got stuck.** After building on frozen props it says how to unfreeze them. Left clicking the
+  hull first, building with no baseplate, and Shift + right clicking after picking wheels by hand are now answered.
+- **Clearer for a first-time player.** The HUD, the Build tooltip, the Workshop page and the README now say that
+  Shift + right click is what makes the wheels; they said a plain right click was enough. The last step is called Build
+  everywhere. The sliders for wheels the tool makes have their own section and say when they are not used. The preview's
+  climb and turn numbers have a unit, and hovering them explains every row. Remove says what to do when a baseplate has
+  no wheels made by this tool.
+- **Optimize suspension for baseplate.** A new button under Build: right click the baseplate, press it, build. It tries
+  the whole Firmness range on your vehicle, with its own wheel masses and with wheels at half their share of the hull,
+  plans each try exactly as Build does, and sets the menu to what holds a gun steadiest over rough ground, a hard turn
+  and a hard stop (Firmness, and Travel angle 10).
+  Everything else goes back to automatic; ride height, wheel type, wheel size and hull height stay yours. It also finds
+  the wheels of a suspension you already built. Console: `smarter_suspension_optimize`.
+- **Warnings only when you must act.** What the tool already worked around (eased damping, softened springs, old axles
+  it replaces and so on) is now a note, hidden unless you tick Show tuning notes (advanced, Display). The flip warning
+  shows when a hard turn (0.5 g) would tip the vehicle; between that and the tyres' grip it is a note.
+- **Weight anywhere between the wheels sits level.** With the weight more than about a third of the way out, the far
+  wheels were given a minimum load that no longer balanced, so the hull tilted and the tool said the weight was outside
+  the wheels. Loads are now solved with every wheel pushing, and that warning only shows when it is true.
+- **Tilted and turned baseplates.** Wheel travel and the axle line now come from the wheels (the ground they stand on,
+  the axles they share, or their two rows), not from the baseplate's edges. Trikes no longer get their axles sideways.
+- **Raised sprockets and idlers** more than a quarter radius off the ground stay where you put them and carry nothing.
+- **Generated wheels tuck under armour.** With Wheel gap automatic (the simple menu), the rows stand beside the
+  baseplate and the props held to it instead of outside parented armour, which carries no weight. Wheels far outside
+  the weight made each spring roll the hull many times harder than it lifted it, so the stability guard had to soften
+  the springs and cut damping on armoured hulls. The ghost hull and Hull height still use the full outline, and the
+  tip-over widening still pushes the rows out when the hull needs it. An opened Gap keeps measuring from the outline.
+- **Stability warnings name the real cause.** When the physics-step guard softens springs or eases damping, the
+  warning now says why: how far out the wheels sit against how far the hull's weight spreads, and how many times
+  harder the springs roll (or pitch) the hull than they lift it. It no longer advises adding weight, which never
+  helped (springs and, with the Wheel mass slider, wheels scale with it). Wheel and bounce limits name their own fix.
+- **No stale damping warning.** The "can only take N% of the damping" warning no longer shows next to a stability
+  warning that already eased the damping further.
+- **Steep travel angle warning.** Above 20 degrees the plan warns that part of each wheel's driving force lands on its
+  spring, which makes driven wheels shake in turns.
+- **Neighbouring wheels no-collided.** With No-collide on, wheels whose spheres come within one wheel radius of each
+  other are no-collided, not only ones already touching, so neighbours that meet over bumps or while turning do not
+  rub. Generated wheels (a tenth of a diameter apart) are now all no-collided along each side.
+- **ACF links kept on redeploy.** Deploying generated wheels again moves each old wheel's ACF gearbox links (and any
+  set torque axis) to the new wheel nearest it on the same side, so a fully driven side stays fully driven at any new
+  wheel count and nothing has to be relinked.
+- **Generated wheels on Shift + right click.** A plain right click picks the baseplate for wheels you place; Shift +
+  right click picks it and the tool makes the wheels. Ride height now moves generated wheels too (the ghost wheels,
+  the ground and the build), on top of Hull height.
+- **Fixed: errors with ULib.** The access check called CAMI without a callback, which ULib requires; every click
+  printed a Lua error. It now passes one, takes the answer either way, and falls back to smarter_suspension_access if
+  an admin mod errors or answers late.
+- **Three choices, stability solved.** Generated wheels come from Track length, Wheels per side (2 to 18) and Wheel
+  size, each optional. The automatic count is the optimal one: wheels act 68/86/91/93/95% like a track at 2/3/5/7/9 a
+  side and an even count turns exactly like the odd one below, so it stops at 5. Automatic layouts centre the wheels
+  under the weight, keep the span between tipping end over end and pivoting easily, and widen the track until it can
+  only tip at 1.25 x the tyres' grip. The plan notes when it widened them and warns about even or excessive counts.
+- **Tipping judged against real grip.** RISKY and the flip warning now use the tyres' measured grip (at most 0.907 g)
+  instead of 1 g.
+- **The tool makes the wheels.** Pick only the baseplate and deploy: wheels sized, spaced and weighed for the hull are
+  made and suspended, even with the hull frozen in midair, and it settles at the hull height shown. Wheels per side,
+  Wheel size and Hull height in the menu (0 = automatic), Wheel gap and Row length as advanced dropdowns. The wheels
+  are stock props made spherical exactly as Make Spherical does (cheap, smooth sphere physics, tyre grip), carrying its
+  dupe data, so they paste wherever Make Spherical or this addon is installed; each wears the stock tyre nearest its
+  size, ready for Tank Track Tool tracks. Deploying again replaces them; Remove with only the baseplate picked takes
+  them away; one undo removes wheels and suspension; they count toward the prop limit. Picking your own wheels works
+  as before.
+- **Spaced to act like a track.** With Row length automatic, generated wheels sit where they best match a continuous
+  track's resistance to turning and to tipping end over end; few big wheels behave as close to many small ones as
+  their count allows (README: Handling).
+- **Handling readout.** Grip (g, and whether it slides or tips first), skid-steer ratio, the step it climbs, and the
+  tightest turn at 10, 20, 30 and 40 km/h, from the wheels' real loads, positions and tyre friction. Grip is what a
+  dedicated server measured (jeeptire on 0.8 ground: 0.88 g), not an assumed rule.
+- **The preview is the build.** Generated wheels are planned through the same code as a real build, on stand-in
+  wheels, so the HUD numbers, warnings and lines before deploying are exactly what deploying makes.
+- **Every setting in the world.** Ghost wheels at their exact size and place, the ground plate, Hull height and track
+  as measured lines (aim at them for the number), and a ghost hull playing the menu's bump, turn and brake on the real
+  vehicle, labelled with its motion factor (Display: Ghost hull plays the motion preview). The menu and the world share
+  one preview clock.
+- New tests: `tests/test_generate.lua`, `tests/test_handling.lua`, more checks in the smoke, panel and net tests, and a dedicated-server self-test
+  (`run_gen.txt`) that drops generated hulls from 400 units and measures where they rest, plus `run_grip.txt`, which
+  measures how the game combines tyre and ground friction, and `run_friction.txt`, the full experiment (40 pairs,
+  controls for speed, mass and drag), which found the rule the handling readout now uses:
+  grip = 0.907 x min(tyre x ground, 1).
+- **Russian.** Every menu, HUD and message text follows Garry's Mod's language setting; set it to Russian and the tool
+  speaks Russian. Numbers stay exact (one entry covers a sentence whatever its numbers), the layout was checked to fit
+  the longer words, and a new test (`tests/test_lang.lua`) fails if a sentence is added without a translation.
+- **Server owners can restrict the tool.** Admin mods that speak CAMI (ULX, SAM, sAdmin and others) get a
+  `Smarter Suspension` privilege, held by every user by default. Without one, `smarter_suspension_access` sets who may
+  use it: 0 everyone (default), 1 admins, 2 superadmins.
+- **Ownership is checked without prop protection too.** With a CPPI prop protection addon, its own tool rules decide
+  (buddies, admins). Without one, a prop another player spawned can no longer be picked.
+- **One autorun file.** `lua/autorun/smarter_suspension.lua` loads everything; the copies check moved to
+  `lua/smarter_suspension/copies.lua`.
+- **The preview is sent as fixed fields** instead of `net.WriteTable`, and a new test (`tests/test_net.lua`) checks
+  it arrives unchanged.
 - **The menu no longer shows twice.** Changing "Show every setting" before the tool menu was first opened built the
   menu once early and the game built it again on opening, stacking two copies (preview and all settings). A menu is now
   built once, and building it again replaces it.

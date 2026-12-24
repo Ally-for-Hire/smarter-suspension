@@ -64,11 +64,29 @@ log = {}
 panel.init = true
 TOOL.BuildCPanel(panel)
 local simple = of("slider")
-ok(#simple == 4 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
-	and simple[3][3] == "smarter_suspension_travel_angle" and simple[4][3] == "smarter_suspension_wheel_ratio",
-	"simple menu: exactly Firmness, Ride height, Travel angle, Wheel mass")
+ok(#simple == 8 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
+	and simple[3][3] == "smarter_suspension_travel_angle" and simple[4][3] == "smarter_suspension_wheel_ratio"
+	and simple[5][3] == "smarter_suspension_gen_length" and simple[6][3] == "smarter_suspension_gen_wheels"
+	and simple[7][3] == "smarter_suspension_gen_diameter" and simple[8][3] == "smarter_suspension_gen_height",
+	"simple menu: Firmness, Ride height, Travel angle, Wheel mass, then Track length, Wheels per side, Wheel size, Hull height")
+-- the generated-wheel sliders say what 0 (automatic) chose, from the server's plan of the picked hull
+SmarterSuspensionFX.view = { gen = { n = 5, d = 48, w = 17, height = 29, row = 170, match = 0.909 } }
+ok(simple[5][6](0) == "Auto: 170 long, under the weight" and simple[6][6](0) == "Auto: 5 a side, 91% like a track"
+	and simple[7][6](0) == "Auto: 48 across" and simple[8][6](0) == "Auto: hull 29 above ground",
+	"automatic generated-wheel sliders name the tool's choice")
+ok(simple[5][6](300) == "Track 300 long on the ground" and simple[6][6](3) == "3 a side, 91% like a track" and simple[7][6](60) == "60 across",
+	"set values say what they make")
+SmarterSuspensionFX.view = nil
+ok(simple[6][6](0) == "Auto: 5 when they fit" and simple[5][6](0) == "Auto: 85% of the hull, steady",
+	"with no hull picked, automatic says how it will choose")
+SmarterSuspensionFX.view = { wheels = { 1, 2 } }
+ok(simple[5][6](300) == "Not used with your own wheels", "wheel sliders say when they do nothing")
+SmarterSuspensionFX.view = { gen = {}, wheels = {}, stations = { { wm = 90 } } }
+ok(simple[4][6](0) == "Auto: 90 kg each", "wheel mass at 0 names the mass the tool's own wheels get")
+SmarterSuspensionFX.view = nil
+ok(of("button")[1].panel.tip:find("Shift + right click", 1, true), "Build says how to have the wheels made")
 ok(#of("note") == 0 and #of("knob") == 0, "simple menu: no text blocks, no dropdowns")
-ok(#of("button") == 2, "simple menu: Build and Remove")
+ok(#of("button") == 3 and of("button")[2][3] == "smarter_suspension_optimize", "simple menu: Build, Optimize and Remove")
 local wc, hasBox, sockets = {}, false, false
 for _, e in ipairs(log) do
 	if e[1] == "check" and e[3] == "smarter_suspension_axles" then wc[e[4]] = e[2] end
@@ -143,10 +161,10 @@ panel.init = true
 TOOL.BuildCPanel(panel)
 TOOL.BuildCPanel(panel)
 ok(#of("header") == 1, "building the same panel twice leaves one header, got " .. #of("header"))
-ok(#of("button") == 2, "building the same panel twice leaves one Build and one Remove, got " .. #of("button"))
+ok(#of("button") == 3, "building the same panel twice leaves one Build, one Optimize and one Remove, got " .. #of("button"))
 cv.smarter_suspension_advanced = 0
 callbacks.smarter_suspension_advanced()
-ok(#of("header") == 1 and #of("button") == 2, "ticking the box on an open menu replaces it, not adds to it")
+ok(#of("header") == 1 and #of("button") == 3, "ticking the box on an open menu replaces it, not adds to it")
 
 print(("%d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

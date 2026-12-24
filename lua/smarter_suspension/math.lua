@@ -2,9 +2,9 @@
 -- No GMod API is used here, so tests/test_math.lua can run it under plain LuaJIT.
 --
 -- Model (one station per wheel, sprung mass = everything physically constrained to the hull):
---   * Static loads F_i: the least-norm distribution that satisfies total force and both
---     moments about the sprung centre of mass. This is also the exact equilibrium of a rigid
---     hull on equal springs, so the hull sits level in every spring mode below.
+--   * Static loads F_i: the most even distribution that satisfies total force and both moments
+--     about the sprung centre of mass with every wheel pushing (a wheel cannot pull the ground).
+--     The preloads hold exactly these loads, so the hull sits level wherever its weight is.
 --   * Spring rate k_i from the target bounce frequency f: k = m * (2*pi*f)^2.
 --   * Damping c_i = 2 * zeta * sqrt(k_i * m_i) (zeta ~0.73 matches the tested MT-8 setup).
 --   * Preload p_i (extra natural length along the travel axis) holds the built ride height:
@@ -52,6 +52,48 @@ local function spread(t)
 	return hi - lo, max(abs(lo), abs(hi))
 end
 
+-- The most even loads (least sum of squares) that carry a unit weight with every wheel at `floor` or more, or nil when
+-- no such loads exist. basis[a](i): force and moment rows; start: multipliers to begin from. The optimum has the form
+-- f_i = max(floor, lambda . a_i), so only lambda (at most 3 numbers) is searched: Newton's method on the convex dual.
+local function boundedLoads(basis, n, floor, start)
+	local m, lam = #basis, {}
+	for a = 1, m do lam[a] = start[a] end
+	local function eval(l)
+		local D, g, H, f = -l[1], {}, {}, {}
+		for a = 1, m do g[a], H[a] = a == 1 and -1 or 0, {} for b = 1, m do H[a][b] = a == b and 1e-6 or 0 end end
+		for i = 1, n do
+			local t = 0
+			for a = 1, m do t = t + l[a] * basis[a](i) end
+			f[i] = max(floor, t)
+			D = D + (t > floor and t * t / 2 or floor * t - floor * floor / 2)
+			for a = 1, m do
+				g[a] = g[a] + f[i] * basis[a](i)
+				if t > floor then for b = 1, m do H[a][b] = H[a][b] + basis[a](i) * basis[b](i) end end
+			end
+		end
+		return D, g, H, f
+	end
+	local D, g, H, f = eval(lam)
+	for _ = 1, 60 do
+		local err = 0
+		for a = 1, m do err = max(err, abs(g[a])) end
+		if err < 1e-7 then return f end
+		local step = solve(H, g, m)
+		if not step then return nil end
+		local slope, t, moved = 0, 1, false
+		for a = 1, m do slope = slope + g[a] * step[a] end
+		while t > 1e-6 and not moved do
+			local try = {}
+			for a = 1, m do try[a] = lam[a] - t * step[a] end
+			local D2, g2, H2, f2 = eval(try)
+			if D2 <= D - 1e-4 * t * slope + 1e-15 then lam, D, g, H, f, moved = try, D2, g2, H2, f2, true end
+			t = t / 2
+		end
+		if not moved then return nil end
+	end
+	return nil
+end
+
 -- xs, ys: station positions relative to the sprung centre of mass (x forward, y lateral).
 -- Returns loads (same units as weight) and whether the centre of mass lies outside the support.
 function M.distributeLoads(xs, ys, weight)
@@ -79,6 +121,24 @@ function M.distributeLoads(xs, ys, weight)
 		end
 		lambda = solve(G, r, m)
 		if not lambda then basis[#basis] = nil end
+	end
+
+	-- Weight far off the middle asks the far wheels to pull. Share the load again with every wheel pushing: at least 5% of
+	-- an even share, or 0.5% when the weight is almost over the outer wheels. Only weight truly outside them has no answer.
+	local low = math.huge
+	for i = 1, n do
+		local f = 0
+		for a = 1, #basis do f = f + lambda[a] * basis[a](i) end
+		low = min(low, f)
+	end
+	if low < 0.05 * weight / n then
+		local start = {}
+		for a = 1, #basis do start[a] = lambda[a] / weight end
+		local f = boundedLoads(basis, n, 0.05 / n, start) or boundedLoads(basis, n, 0.005 / n, start)
+		if f then
+			for i = 1, n do f[i] = f[i] * weight end
+			return f, false
+		end
 	end
 
 	local loads, unsupported = {}, false
@@ -147,21 +207,46 @@ function M.bumpAngle(radius, bumpHeight)
 	return deg(acos(max(0, min(1, (radius - bumpHeight) / radius))))
 end
 
--- p fields: xs, ys, sprungMass, gravity, frequency, dampingRatio, mode, bias, travelAngle,
+-- Wheels held clear of the ground the others stand on (raised sprockets and idlers) carry nothing. bottoms: height of
+-- each wheel's lowest point. Returns the loads, unsupported and lifted (set of indices, nil when every wheel carries).
+-- When the lower wheels alone could not carry the weight, the height differences are just an uneven build: all share.
+function M.groundLoads(xs, ys, weight, bottoms, radii)
+	local n, low = #xs, math.huge
+	for i = 1, n do low = min(low, bottoms and bottoms[i] or 0) end
+	local at, gx, gy, lifted = {}, {}, {}, {}
+	for i = 1, n do
+		if bottoms and bottoms[i] - low > max(4, 0.25 * radii[i]) then lifted[i] = true
+		else at[#at + 1], gx[#gx + 1], gy[#gy + 1] = i, xs[i], ys[i] end
+	end
+	if #at < n and #at >= 3 and spread(gx) > 1 and spread(gy) > 1 then
+		local some, un = M.distributeLoads(gx, gy, weight)
+		if not un then
+			local loads = {}
+			for i = 1, n do loads[i] = 0 end
+			for j, i in ipairs(at) do loads[i] = some[j] end
+			return loads, false, lifted
+		end
+	end
+	local loads, un = M.distributeLoads(xs, ys, weight)
+	return loads, un, nil
+end
+
+-- p fields: xs, ys, bottoms and radii (optional, see groundLoads), wheelMasses (optional), sprungMass, gravity, frequency, dampingRatio, mode, bias, travelAngle,
 -- rideOffset, overrideConstant (<= 0 = auto), overrideDamping (<= 0 = auto), overridePreload (< 0 = auto).
 function M.plan(p)
 	local n = #p.xs
 	local g = p.gravity
 	local weight = p.sprungMass * g
-	local loads, unsupported = M.distributeLoads(p.xs, p.ys, weight)
+	local loads, unsupported, lifted = M.groundLoads(p.xs, p.ys, weight, p.bottoms, p.radii)
 	local omega2 = (2 * pi * p.frequency) ^ 2
 	local cosT = cos(rad(p.travelAngle or 0))
 	local _, xReach = spread(p.xs)
-	local out = { weight = weight, unsupported = unsupported, stations = {} }
+	local out = { weight = weight, unsupported = unsupported, lifted = lifted, stations = {} }
 
 	for i = 1, n do
 		local load = loads[i]
-		local m = load / g
+		local up = lifted and lifted[i]
+		local m = up and p.sprungMass / n or load / g -- a raised wheel is sprung like an average one, for when it does touch
 		local k = (p.mode == M.MODE_STIFFNESS) and (p.sprungMass / n) * omega2 or m * omega2
 		if xReach > 0 then k = k * max(0.05, 1 + (p.bias or 0) * p.xs[i] / xReach) end
 		if (p.overrideConstant or 0) > 0 then k = p.overrideConstant end
@@ -173,6 +258,7 @@ function M.plan(p)
 		if (p.overrideDamping or 0) > 0 then c = p.overrideDamping end
 
 		local preload = load * cosT / k + (p.rideOffset or 0) / cosT
+		if up then preload = -(p.wheelMasses and p.wheelMasses[i] or 0) * g * cosT / k end -- the spring only holds the wheel up
 		if (p.overridePreload or -1) >= 0 then preload = p.overridePreload end
 
 		out.stations[i] = {

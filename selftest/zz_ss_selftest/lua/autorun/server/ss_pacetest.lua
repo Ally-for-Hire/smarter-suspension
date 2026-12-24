@@ -98,7 +98,8 @@ local function run()
 		-- a wheel gets a bearing, two arm ropes and as many springs as the plan gives it (heavy wheels get several)
 		local want = 0
 		for _, st in ipairs(p6 and p6.stations or {}) do want = want + 3 + (st.springs or 1) end
-		check(p6 and not p6.deferred and want >= 24 and #m6 == want,
+		want = want + 4 -- a no-collide between neighbours: 2 pairs on each side of 3 wheels
+		check(p6 and not p6.deferred and want >= 28 and #m6 == want,
 			"6 wheels built inside the click: %d constraints of %d planned in %.2f ms", #m6, want, ms6)
 		out.six_ms = ms6
 	end)
@@ -120,14 +121,15 @@ local function run()
 	end)
 	timer.Simple(4, function()
 		local p = plans.big
-		check(p and p.ticks > 1 and p.created == 24 * 4 + 22 and liveCount(big) == 24 * 4 + 22,
+		-- 22 links to the hubs, and no-collides for the 22 neighbour pairs less the 2 that a hub link already covers
+		check(p and p.ticks > 1 and p.created == 24 * 4 + 22 + 20 and liveCount(big) == 24 * 4 + 22,
 			"24 linked: %d constraints over %d ticks", p and p.created or -1, p and p.ticks or -1)
 		local worst = 0
 		for _, ms in ipairs(p.sliceMs) do worst = math.max(worst, ms) end
 		out.big = { ticks = p.ticks, slices = p.sliceMs, worst = worst }
 		check(worst < engine.TickInterval() * 1000 * 0.5, "24 linked: worst slice %.2f ms (under half a tick)", worst)
 		local a, b = plans.a, plans.b
-		check(a and b and b.deferred and a.created == 96 and b.created == 96,
+		check(a and b and b.deferred and a.created == 96 + 22 and b.created == 96 + 22,
 			"two 24-wheel builds in one tick: second waits (%s), both finish (%d, %d), ticks %d and %d",
 			tostring(b and b.deferred), a.created, b.created, a.ticks, b.ticks)
 		out.twins = { a = a.sliceMs, b = b.sliceMs }
