@@ -45,13 +45,7 @@ shown. A plain right click uses wheels the player already placed.
 
 ```mermaid
 flowchart LR
-    V["Vehicle in the game"] --> M["Masses, balance and wheels"]
-    M --> S["Spring and damping maths"]
-    S --> P["Preview in the menu"]
-    S --> T["Search with a driving simulator"]
-    T --> B["Ropes, springs and bearings"]
-    S --> B
-    B --> V
+    M["Read masses,<br>balance and wheels"] --> S["Solve springs<br>and damping"] --> P["Preview<br>in the menu"] --> T["Search with a<br>driving simulator"] --> B["Build ropes,<br>springs and bearings"]
 ```
 
 - **Springs come from the vehicle.** Each wheel's load is solved from the total weight and the balance point. Stiffness
