@@ -18,6 +18,7 @@ SmarterSuspension = SS
 local SSMath = include("smarter_suspension/math.lua")
 local SSMotion = include("smarter_suspension/motion.lua")
 local SSLayout = include("smarter_suspension/layout.lua")
+local SSTailor = include("smarter_suspension/tailor.lua")
 local SSShape = include("smarter_suspension/wheel_shape.lua")
 local SSHandling = include("smarter_suspension/handling.lua")
 -- Generated wheels' surface. Grip = 0.907 x min(tyre x ground, 1) (handling.lua, measured): jeeptire (1.337) on any
@@ -32,7 +33,7 @@ local math_cos, math_sin, math_rad, math_max, math_min, math_abs =
 SS.Defaults = {
 	advanced = 1, firmness = 50, -- callers that pass no mode keep full control; the tool menu starts simple
 	axles = 1, -- 0 car (no bearings), 1 tank (bearings), 2 linked (bearings + each side spins together)
-	wheel_ratio = 0, -- 0 keeps the wheel masses; > 0 gives every wheel (hull mass / wheel count) / wheel_ratio on build
+	wheel_ratio = 0, tune_mass = 0, tune_forward = 0, -- 0 keeps the wheel masses; > 0 gives every wheel (hull mass / wheel count) / wheel_ratio on build
 	frequency = 3, damping_ratio = 0.45, mode = 1, bias = 0, rdamping = 1,
 	travel_angle = 0, auto_angle = 0, bump_height = 12, ride_offset = 0,
 	arm_length = 1000, spring_length = 100, radius = 0, flip_front = 0, swap_axes = 0, nocollide = 1,
@@ -158,10 +159,14 @@ end
 -- the hull is built level for the turret's average position and tilts the same small amount whichever way it turns.
 -- Returns mass, centre of mass (world), parts, parented and { swing = worst-case turret moment (kg x units, every
 -- group swung the same way), groups = yaw groups that swing, hull = set of the physical bodies other than the base }.
+-- Ropes, springs and hydraulics tie two parts together but hold neither in place: a turret with elevation or stop ropes to the
+-- hull still turns. They are followed last, so a real joint always decides what a part belongs to.
+local LOOSE = { Rope = true, Elastic = true, Winch = true, Pulley = true, Hydraulic = true, Muscle = true,
+	WireHydraulic = true, WireWinch = true }
 function SS.CollectSprung(base, wheelSet, upW)
 	local FIXED = {}
 	local assigned, childSeen = { [base] = FIXED }, { [base] = true }
-	local fixedQ, groupQ, groups = { base }, {}, {}
+	local fixedQ, groupQ, looseQ, groups = { base }, {}, {}, {}
 	local mass, moment, parts, parented = 0, Vector(0, 0, 0), 0, 0
 	local hull, rigid = {}, {}
 	local function countChildren(ent)
@@ -173,13 +178,13 @@ function SS.CollectSprung(base, wheelSet, upW)
 			end
 		end
 	end
-	while #fixedQ > 0 or #groupQ > 0 do
+	while #fixedQ > 0 or #groupQ > 0 or #looseQ > 0 do
 		-- everything held rigidly to the base first, so a part also welded to the hull is never taken for a turret part
 		local ent, grp
 		if #fixedQ > 0 then
 			ent, grp = table.remove(fixedQ), FIXED
 		else
-			local item = table.remove(groupQ)
+			local item = table.remove(#groupQ > 0 and groupQ or looseQ)
 			if assigned[item[1]] == nil then assigned[item[1]] = item[2] end
 			if assigned[item[1]] == item[2] then ent, grp = item[1], item[2] end
 		end
@@ -214,7 +219,9 @@ function SS.CollectSprung(base, wheelSet, upW)
 					for i = 1, 4 do
 						local other = con["Ent" .. i]
 						if IsValid(other) and not other:IsWorld() and not wheelSet[other] and assigned[other] == nil then
-							if pivot then
+							if LOOSE[con.Type] then
+								looseQ[#looseQ + 1] = { other, grp }
+							elseif pivot then
 								local g = { pivot = pivot, moment = Vector(0, 0, 0) }
 								groups[#groups + 1] = g
 								groupQ[#groupQ + 1] = { other, g }
@@ -440,13 +447,27 @@ end
 -- Touching wheels push each other apart. With vertical travel the arms take that push; with an angled travel axis a
 -- sin(angle) share of it lands on the springs, unloading the front wheels and loading the rear (measured natively, on
 -- 95-unit discs 80 apart at 20 degrees: 1.2 degrees tail-down, level once the wheels were no-collided; selftest
--- ss_drifttest.lua). So the build no-collides them. Pairs further apart get none: each no-collide is an entity.
-function SS.Touching(centers, radii)
+-- ss_drifttest.lua). So the build no-collides them, with room for the wheels to move: over rough ground neighbours came up
+-- to one radius closer than built (measured natively). Pairs up to a radius from touching count, and next neighbours on
+-- one side (ys: how far each wheel is out to the side) up to two. Pairs further apart get none: each no-collide is an entity.
+function SS.Touching(centers, radii, ys)
 	local out = {}
+	local function apart(i, j) return (centers[i] - centers[j]):Length() end
+	local function neighbours(i, j, d)
+		for k = 1, #centers do
+			if k ~= i and k ~= j and apart(i, k) < d and apart(j, k) < d then return false end
+		end
+		return true
+	end
 	for i = 1, #centers do
 		for j = i + 1, #centers do
-			local reach = radii[i] + radii[j] + math_max(radii[i], radii[j])
-			if (centers[i] - centers[j]):Length() < reach then out[#out + 1] = { i, j } end
+			local d, big = apart(i, j), math_max(radii[i], radii[j])
+			local gap = d - radii[i] - radii[j]
+			if gap < big then
+				out[#out + 1] = { i, j }
+			elseif ys and gap < 2 * big and math_abs(ys[i] - ys[j]) < big and neighbours(i, j, d) then
+				out[#out + 1] = { i, j, far = true }
+			end
 		end
 	end
 	return out
@@ -495,6 +516,27 @@ local function hullMounts(wheel, base, hull)
 	return n
 end
 
+-- Which end is the front: +1 when the vehicle's ACF guns point along fwd (base-local), -1 when they point the other way,
+-- 0 when there are none or they do not say. Guns on parts held to the hull and on anything parented to those count.
+function SS.GunFront(base, fwd)
+	local seen, queue, vote, dir = { [base] = true }, { base }, 0, worldDir(base, fwd):GetNormalized()
+	local function add(e) if IsValid(e) and not seen[e] and not e:IsWorld() then seen[e] = true queue[#queue + 1] = e end end
+	local i = 0
+	while i < #queue and i < 2000 do
+		i = i + 1
+		local e = queue[i]
+		if e.GetClass and e:GetClass() == "acf_gun" then
+			local d = e:GetForward():Dot(dir)
+			if math_abs(d) > 0.7 then vote = vote + (d > 0 and 1 or -1) end
+		end
+		for _, c in ipairs(e.GetChildren and e:GetChildren() or {}) do add(c) end
+		for _, con in pairs(e.Constraints or {}) do
+			if IsValid(con) and con.Type ~= "NoCollide" then add(con.Ent1) add(con.Ent2) end
+		end
+	end
+	return vote > 0 and 1 or vote < 0 and -1 or 0
+end
+
 function SS.Plan(base, wheels, cfg, opts)
 	local auto
 	cfg, auto = SS.Effective(cfg or {})
@@ -528,7 +570,7 @@ function SS.Plan(base, wheels, cfg, opts)
 		local swap = num(cfg, "swap_axes") ~= 0
 		fwd, up, right = SS.Frame(base, centersL, false, swap)
 		fwd, up, right = SS.Align(base, list, centersL, radii, fwd, up, right, swap)
-		if num(cfg, "flip_front") ~= 0 then fwd, right = -fwd, -right end
+		if (num(cfg, "flip_front") ~= 0) ~= (SS.GunFront(base, fwd) < 0) then fwd, right = -fwd, -right end
 	end
 	local notHull = wheelSet
 	if opts and opts.exclude then
@@ -548,6 +590,9 @@ function SS.Plan(base, wheels, cfg, opts)
 		wheelMasses[i] = wheelRatio > 0 and math_max(1, math_min(50000, mass / #list / wheelRatio))
 			or w:GetPhysicsObject():GetMass()
 	end
+	-- a suspension worked out for exactly this vehicle (SS.Tailor), while its wheels, weight and settings are unchanged
+	local fit = not (opts and opts.plain) and SS.TailorFor(base, list, centersL, mass, comL, cfg) or nil
+	if fit and fit.wheelMass then for i in ipairs(list) do wheelMasses[i] = fit.wheelMass end end
 
 	local angle = num(cfg, "travel_angle")
 	if num(cfg, "auto_angle") ~= 0 then angle = SSMath.bumpAngle(radiusSum / #list, num(cfg, "bump_height")) end
@@ -655,12 +700,16 @@ function SS.Plan(base, wheels, cfg, opts)
 		for _, l in ipairs(plan.links or {}) do linked[math_min(l[1], l[2]) .. ":" .. math_max(l[1], l[2])] = true end
 	end
 	plan.touching = {}
-	for _, pr in ipairs(SS.Touching(centersL, radii)) do
-		if not linked[pr[1] .. ":" .. pr[2]] then plan.touching[#plan.touching + 1] = pr end
+	local close = 0
+	for _, pr in ipairs(SS.Touching(centersL, radii, ys)) do
+		if not linked[pr[1] .. ":" .. pr[2]] then
+			plan.touching[#plan.touching + 1] = pr
+			if not pr.far then close = close + 1 end
+		end
 	end
-	if #plan.touching > 0 and not plan.nocollide then
+	if close > 0 and not plan.nocollide then
 		warn(("%d pair(s) of wheels touch each other: they push apart, and with a travel angle "
-			.. "that tilts the hull. Turn on No-collide."):format(#plan.touching))
+			.. "that tilts the hull. Turn on No-collide."):format(close))
 	end
 	if result.unsupported then
 		warn("Centre of mass is outside the wheels: some wheels would lift.")
@@ -720,6 +769,17 @@ function SS.Plan(base, wheels, cfg, opts)
 		end
 	end
 	plan.wheelMass = wheelMassSum
+	if fit then
+		plan.tailored, preloadTight, capped = fit.figures, false, 0
+		if fit.wheelMass then plan.setWheelMass = true end
+		for _, st in ipairs(plan.stations) do
+			local t = fit.at[st.wheel]
+			st.arms, st.springL, st.load = t.arms, t.springL, t.load
+			st.constant, st.damping, st.preload = t.constant, t.damping, t.preload + num(cfg, "ride_offset")
+			st.springs, st.massShare = SS.SpringCount(t.constant), t.load / gravity
+			st.frequency, st.zeta, st.ratio = t.frequency, t.zeta, st.massShare / math_max(st.wheelMass, 1e-6)
+		end
+	end
 	if preloadTight then
 		warn("Preload is close to the spring length, so the spring has little room to move: raise Spring length.")
 	end
@@ -732,7 +792,7 @@ function SS.Plan(base, wheels, cfg, opts)
 	end
 	local q, qMode = SSMath.stepCheck(stepState(), xs, ys, wheelMasses, rigidM, Iroll, Ipitch, tickDt)
 	plan.stepQ, plan.stepMode = q, qMode
-	if q > SSMath.STEP_Q then
+	if q > SSMath.STEP_Q and not fit then -- a tailored layout keeps its own limit (tailor.lua)
 		local ownK, ownC = num(cfg, "override_constant") > 0, num(cfg, "override_damping") > 0
 		if ownK or ownC then
 			warn(("Too stiff for one physics step on this hull (%s): it may rattle. Lower Spring constant or Damping."):format(qMode))
@@ -953,6 +1013,16 @@ local function bearing(plan, st)
 	end)
 end
 
+-- No-collides a pair. Returns the new constraint, or nil when the pair already had one: that one is kept, but switched on
+-- again, because removing a bearing or a link that also no-collided the pair turns the collisions back on under it
+-- (measured natively: Tank linked, Remove, Tank left the wheels hitting each other; Car, Tank, Car hit the hull).
+local function noCollide(a, b)
+	local had = constraint.Find(a, b, "NoCollide", 0, 0)
+	if not IsValid(had) then return constraint.NoCollide(a, b, 0, 0) end
+	had:Input("EnableCollisions") -- the game ignores a second "disable" in a row
+	had:Input("DisableCollisions")
+end
+
 -- Wheel to hub wheel: all rotation locked, movement free. Each wheel keeps its own spring travel but the pair turns
 -- as one, so driving the hub drives the whole side (measured natively: selftest ss_wheeltest.lua). Locked on every
 -- axis, so the creation pose does not matter.
@@ -1010,7 +1080,8 @@ end
 local function spring(plan, st, centerLocal, travelW)
 	local base, wheel = plan.base, st.wheel
 	local centerW = wheel:GetPhysicsObject():LocalToWorld(centerLocal)
-	local anchorL = base:WorldToLocal(centerW + travelW * plan.springLength)
+	local anchorL = st.springL or base:WorldToLocal(centerW + travelW * plan.springLength)
+	if st.springL then travelW = (base:LocalToWorld(anchorL) - centerW):GetNormalized() end -- a tailored spring may slant
 	-- Natural length = built length + preload: create it with the wheel pulled away from the
 	-- anchor by the preload, then put the wheel back where the player placed it.
 	local tmpPos = wheel:GetPos() - travelW * st.preload
@@ -1064,7 +1135,7 @@ local function create(ply, plan, job)
 		end
 	end
 	local oldMasses = job.oldMasses
-	if plan.wheelRatio > 0 then
+	if plan.wheelRatio > 0 or plan.setWheelMass then
 		for _, st in ipairs(plan.stations) do
 			spend(COST.mass)
 			alive()
@@ -1089,8 +1160,8 @@ local function create(ply, plan, job)
 		alive()
 		if plan.axles > 0 then
 			keep(bearing(plan, st))
-		elseif plan.nocollide and not IsValid(constraint.Find(wheel, base, "NoCollide", 0, 0)) then
-			keep(constraint.NoCollide(wheel, base, 0, 0)) -- the bearing normally carries the no-collide
+		elseif plan.nocollide then
+			keep(noCollide(wheel, base)) -- the bearing normally carries the no-collide
 		end
 		local pieces = { { COST.rope, 1 }, { COST.rope, -1 }, { COST.posed + ((st.springs or 1) - 1) * COST.spring, "spring" } }
 		if st.upLimit then pieces[#pieces + 1] = { COST.rope, "up" } end
@@ -1111,7 +1182,8 @@ local function create(ply, plan, job)
 			else
 				local armW = worldDir(base, plan.armL):GetNormalized()
 				local rightW = worldDir(base, plan.right):GetNormalized()
-				keep(rope(base, wheel, centerLocal, centerW + (armW * side + rightW * kind) * (R / math.sqrt(2)), 0, true))
+				keep(rope(base, wheel, centerLocal, st.arms and base:LocalToWorld(st.arms[kind == 1 and 1 or 2])
+					or centerW + (armW * side + rightW * kind) * (R / math.sqrt(2)), 0, true))
 			end
 		end
 	end
@@ -1124,8 +1196,7 @@ local function create(ply, plan, job)
 		for _, pr in ipairs(plan.touching or {}) do
 			spend(COST.nocollide)
 			alive()
-			local a, b = plan.stations[pr[1]].wheel, plan.stations[pr[2]].wheel
-			if not IsValid(constraint.Find(a, b, "NoCollide", 0, 0)) then keep(constraint.NoCollide(a, b, 0, 0)) end
+			keep(noCollide(plan.stations[pr[1]].wheel, plan.stations[pr[2]].wheel))
 		end
 	end
 	if IsValid(ply) then
@@ -1439,7 +1510,7 @@ function SS.Generate(base, cfg)
 	local fwd = (probe.y1 - probe.y0 > probe.x1 - probe.x0) and flat[2] or flat[1]
 	if num(cfg, "swap_axes") ~= 0 then fwd = fwd == flat[1] and flat[2] or flat[1] end
 	fwd = Vector(fwd)
-	if num(cfg, "flip_front") ~= 0 then fwd = -fwd end
+	if (num(cfg, "flip_front") ~= 0) ~= (SS.GunFront(base, fwd) < 0) then fwd = -fwd end
 	local right = fwd:Cross(up)
 	local box = extent(base, shape, fwd, right, up)
 	-- With the gap automatic, the rows stand beside the parts that carry the weight (the baseplate and the props held
@@ -1622,6 +1693,126 @@ SS.OPTIMAL_RATIO = 2
 -- at 300 units/s (stabilised gun, Firmness 30, weaving and straight): 0 deg 0.31 to 0.39 off, 10 deg 0.27 to 0.33, 20 deg 0.24 to 0.29, but
 -- 20 the wrong way (reversing, or the front guessed wrong) 0.49 to 0.61. 10 keeps most of the gain at half the angle.
 SS.OPTIMAL_ANGLE = 10
+-- One suspension for one vehicle (tailor.lua): rope ends, spring ends, springs, damping, preload and wheel mass worked out
+-- for this hull's weight, balance and wheels. Kept on the baseplate until the vehicle or one of these settings changes.
+SS.TailorKeys = { "firmness", "wheel_ratio", "frequency", "damping_ratio", "bias", "mode", "travel_angle", "auto_angle", "arm_length",
+	"spring_length", "override_constant", "override_damping", "override_preload", "flip_front", "swap_axes" }
+SS.TailorTries = 300 -- 900 found layouts under 1 deg/s better on three real hulls
+local tailored = setmetatable({}, { __mode = "k" })
+
+function SS.TailorFor(base, list, centersL, mass, comL, cfg)
+	local fit = tailored[base]
+	if not fit or fit.count ~= #list or math_abs(mass - fit.mass) > 0.02 * fit.mass or (comL - fit.comL):Length() > 1.5
+		or num(cfg, "axles") == 0 then return nil end
+	for _, k in ipairs(SS.TailorKeys) do if math_abs(num(cfg, k) - fit.cfg[k]) > 1e-6 then return nil end end
+	local at, used = {}, {}
+	for i, w in ipairs(list) do -- by place, not by prop: the tool's own wheels do not exist yet when they are worked out
+		for j, t in ipairs(fit.stations) do
+			if not used[j] and (centersL[i] - t.centerL):Length() <= 1.5 then at[w], used[j] = t, true break end
+		end
+		if not at[w] then return nil end
+	end
+	return setmetatable({ at = at }, { __index = fit })
+end
+function SS.ForgetTailor(base) tailored[base] = nil end
+
+-- cfg: the settings the build will use. pause() spreads the work over ticks. Returns the figures, or nil and why not.
+-- opts (optional): exclude and frame as in SS.Plan, tries, own = the tool makes these wheels (it sets their mass),
+-- trial = only the figures, keep nothing.
+function SS.Tailor(base, wheels, cfg, pause, opts)
+	opts = opts or {}
+	tailored[base] = nil
+	local plan, err = SS.Plan(base, wheels, cfg, { plain = true, exclude = opts.exclude, frame = opts.frame })
+	if not plan then return nil, err end
+	if plan.axles == 0 then return nil, "Car wheels keep ordinary springs: your own steering holds them." end
+	if plan.lifted then return nil, "Ordinary springs suit this vehicle: some wheels sit clear of the ground." end
+	if plan.unsupported then return nil, "Ordinary springs suit this vehicle: its weight is outside the wheels." end
+	if plan.gravity ~= 600 then return nil, "Ordinary springs suit this map: its gravity is not the usual one." end
+	local n = #plan.stations
+	local H = { mass = plan.mass, Iroll = 0, wheels = {}, axles = 0 }
+	if opts.own or num(cfg, "tune_mass") ~= 0 then -- else the wheels keep the weight they have
+		H.mwlo, H.mwhi = math_max(3, plan.mass * 0.16 / n), math_max(6, plan.mass * 0.8 / n)
+	end
+	H.Ir, H.Ip = math_max(plan.inertia[2], 1), math_max(plan.inertia[3], 1)
+	local order = {}
+	for i, st in ipairs(plan.stations) do
+		local d = st.centerL - plan.comL
+		H.wheels[i] = { x = d:Dot(plan.forward), y = d:Dot(plan.right), z = d:Dot(plan.up), r = math.floor(st.radius * 2 + 0.5) / 2, m = st.wheelMass, Q = st.load }
+		order[i] = H.wheels[i]
+	end
+	table.sort(order, function(a, b) return a.x < b.x end)
+	local last
+	for _, w in ipairs(order) do -- wheels side by side share one layout, mirrored
+		if not last or w.x - last > 0.5 * w.r then H.axles, last = H.axles + 1, w.x end
+		w.ax = H.axles
+	end
+	local lo, hi = base:OBBMins(), base:OBBMaxs()
+	local b = { math.huge, -math.huge, math.huge, 0 }
+	for i = 0, 7 do
+		local c = Vector(i % 2 < 1 and lo.x or hi.x, i % 4 < 2 and lo.y or hi.y, i < 4 and lo.z or hi.z) - plan.comL
+		local x, y, z = c:Dot(plan.forward), c:Dot(plan.right), c:Dot(plan.up)
+		b[1], b[2], b[3], b[4] = math_min(b[1], x), math_max(b[2], x), math_min(b[3], z), math_max(b[4], math_abs(y))
+	end
+	H.box = b
+	local extra, now = #(plan.links or {}) + #plan.touching, 0
+	for _, st in ipairs(plan.stations) do now = now + 3 + st.springs end
+	local ordinary = SSTailor.straight(H, 1, 1) -- the springs it gets otherwise
+	for i, w in ipairs(H.wheels) do ordinary[w.ax].f, ordinary[w.ax].z = plan.stations[i].frequency, plan.stations[i].zeta end
+	local P, fig, plain = SSTailor.search(H, { lean = 4, ordinary = ordinary, forward = num(cfg, "tune_forward") ~= 0 or nil, extra = extra, now = now + extra }, opts.tries or SS.TailorTries, pause)
+	if not P or plain and fig.rate > plain.rate * 0.95 then
+		return nil, "Ordinary springs suit this vehicle: nothing the tool tried was steadier.", fig
+	end
+	if not IsValid(base) then return nil, "The baseplate was removed." end
+	if opts.trial then return fig end
+	local fit = { count = n, mass = plan.mass, comL = plan.comL, cfg = {}, stations = {}, wheelMass = P.mw, figures = fig }
+	local eff = SS.Effective(cfg)
+	for _, k in ipairs(SS.TailorKeys) do fit.cfg[k] = num(eff, k) end
+	local function at(p) return plan.comL + plan.forward * p[1] + plan.right * p[2] + plan.up * p[3] end
+	for i, w in ipairs(fig.vehicle.wheels) do
+		local st, e = plan.stations[i], w.e[1]
+		local p = P[w.ax]
+		fit.stations[i] = { centerL = st.centerL, arms = { at(w.a[1]), at(w.a[2]) }, springL = at(e.a), constant = e.k, damping = e.c,
+			preload = e.p, load = w.Q, frequency = p.f, zeta = w.cw / (2 * math.sqrt(w.kw * math_max(w.Q / plan.gravity, 1e-3))) }
+	end
+	fig.vehicle, fig.plain = nil, plain and plain.rate
+	tailored[base] = fit
+	return fig
+end
+
+-- The same for wheels the tool makes, where it also chooses how many and how far apart: a short search on each choice, then
+-- the full one on the best. At most 5 a side: with the baseplate that is 11 physical props. Returns the figures and the
+-- settings that make those wheels, or nil and why not.
+SS.TailorTrial = 50
+function SS.TailorGenerated(base, cfg, pause)
+	local best, bestSet, why
+	local function try(set, tries, trial)
+		local c = {}
+		for k, v in pairs(cfg) do c[k] = v end
+		for k, v in pairs(set) do c[k] = v end
+		local gen, err = SS.Generate(base, c)
+		if not gen then return nil, err end
+		local fig, no = SS.Tailor(base, gen.wheels, heldAsPlaced(c), pause, { exclude = gen.oldSet, frame = gen.frame, own = true, tries = tries, trial = trial })
+		return fig, no, gen
+	end
+	for n = 3, 5 do
+		for _, reach in ipairs({ 0, 0.9 }) do -- 0: the length the layout picks; else the wheelbase as a share of the hull
+			local set = { gen_wheels = n, gen_length = 0 }
+			if reach > 0 then
+				local gen = SS.Generate(base, cfg)
+				if gen then set.gen_length = math.floor(reach * (gen.box.x1 - gen.box.x0) / SSLayout.trackSpan(n) + 0.5) end
+			end
+			local fig, no = try(set, SS.TailorTrial, true)
+			if fig and (not best or fig.rate < best.rate) then best, bestSet = fig, set end
+			why = no or why
+			if not IsValid(base) then return nil, "The baseplate was removed." end
+		end
+	end
+	if not best then return nil, why end
+	local fig, no = try(bestSet, SS.TailorTries)
+	if not fig then return nil, no end
+	return fig, bestSet
+end
+
 function SS.Optimize(base, wheels, cfg, pause)
 	local set = { travel_angle = SS.OPTIMAL_ANGLE, manual = "", gen_length = 0, gen_wheels = 0 }
 	-- the front direction is a fact about the vehicle, not a tuning choice
@@ -1647,7 +1838,10 @@ function SS.Optimize(base, wheels, cfg, pause)
 		seen[key] = { firmness = firmness, ratio = ratio, score = score, metrics = mt, gun = gun, plan = plan }
 		return seen[key]
 	end
-	for _, ratio in ipairs(wheels and { 0, SS.OPTIMAL_RATIO } or { 0 }) do -- the tool's own wheels are weighed right already
+	-- the player's wheels keep their weight unless they let the tool set it; the tool's own are weighed right already
+	local ratios = { wheels and math_max(0, num(cfg, "wheel_ratio")) or 0 }
+	if wheels and num(cfg, "tune_mass") ~= 0 then ratios = { 0, SS.OPTIMAL_RATIO } end
+	for _, ratio in ipairs(ratios) do
 		local top
 		local function consider(f)
 			local r, err = at(f, ratio)

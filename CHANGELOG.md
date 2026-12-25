@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- **A suspension worked out for your vehicle alone.** Optimize suspension for baseplate now goes on to work out where every
+  rope and spring ends, how stiff and how damped each one is, and the preload, by test driving some hundreds of layouts in
+  a model of your vehicle (forwards and in reverse). On a dedicated server, over the same rough course, four vehicles with
+  their own wheels at their own weight turned their hulls 23.0, 9.1, 11.7 and 14.4 degrees a second, against 41.5, 13.9,
+  16.9 and 13.7 with the suspension their builder had made. The last has very small wheels and varies: other runs gave 23.3,
+  and in one it got stuck on the obstacles.
+- **Optimize may change wheel weight** (new tick box, off): off, your wheels keep the weight you gave them. Before, Optimize
+  could set the Wheel mass slider without asking.
+- **Mostly drives forward** (new tick box, off): lets the wheels lean back as they rise. Steadier forwards, rougher in reverse.
+- **Wheels the tool makes:** Optimize also chooses how many a side and how far apart. On thin baseplates the automatic wheels
+  are bigger: the old ones got stuck on low obstacles. On the same four hulls they turned the hull 12.4 to 13.7 degrees a second.
+- **Wheels no longer hit each other after changing the wheel type.** Going from linked sides to Remove and back to separate wheels left
+  the wheels colliding, and going from Car to Tank and back left them grinding on the hull: the game turns collisions back on when
+  a bearing or link is removed, and the tool took the old no-collide for a working one. Neighbouring wheels are also no-collided from
+  further apart, since rough ground can bring them together.
+- **The front is where the guns point.** On a vehicle with ACF guns the yellow arrow follows them. Flip front direction still
+  turns it round.
+
 ## 1.10.0
 
 - **Spanish and Simplified Chinese.** Every menu, HUD and message text, chosen by Garry's Mod's language setting like Russian.

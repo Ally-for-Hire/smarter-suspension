@@ -70,6 +70,7 @@ end
 -- player sets is used as set, and the plan warns if it can tip or will not pivot.
 -- opts (optional): com = { x, y, z } (the weight's centre, hull frame), grip (g, default 0.907), autoGap.
 M.STABLE = 1.25 -- automatic layouts tip only at 1.25 x the tyres' grip: a hard turn, a jolt or a slope cannot roll them
+M.SMALLEST = 0.2 -- an automatic wheel is at least this share of the hull long: 18 units across stuck on 11 unit lumps (dedicated server)
 M.EASY = 1.5    -- skid-steer ratio for an easy pivot (handling.words)
 M.GAP_MAX = 0.6 -- automatic widening stops this far (x the hull's width) outside the hull
 M.MAX_COUNT = 18 -- most wheels a side the player may ask for (the tank track tool's limit)
@@ -89,12 +90,12 @@ function M.layout(box, s, hullMass, opts)
 		local dd = d or clamp(0.55 * H, 0.12 * L, 0.3 * L) -- the natural size, before fitting
 		n = M.optimalCount(math.max(2, math.floor(row / (M.FILL * dd)) + 1))
 	end
-	-- Diameter: about half the hull's height (road wheels are about half a tank's hull height), kept between an eighth
+	-- Diameter: about half the hull's height (road wheels are about half a tank's hull height), kept between a fifth
 	-- and a third of its length so a thin plate still gets real wheels, and no bigger than lets n wheels stand along the
 	-- track's span a tenth of a diameter apart
 	if not d then
 		local span0 = M.trackSpan(n) * row
-		d = clamp(math.min(clamp(0.55 * H, 0.12 * L, 0.3 * L), n > 1 and span0 / ((n - 1) * M.FILL) or row), 8, 400)
+		d = clamp(math.min(clamp(0.55 * H, M.SMALLEST * L, 0.3 * L), n > 1 and span0 / ((n - 1) * M.FILL) or row), 8, 400)
 	end
 	local w = d -- the wheels are spheres (wheel_shape.lua): as wide as they are tall
 	-- hull bottom to ground: Hull height (or 0.6 of the wheel size), raised or lowered by Ride height, so both sliders

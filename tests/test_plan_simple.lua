@@ -178,6 +178,23 @@ local wH, wW = turretRig(60, { welded = true })
 local welded = SS.Plan(wH, wW, { advanced = 0, firmness = 50 })
 ok(welded.swing == 0 and welded.turrets == 0 and math.abs(welded.comL.x - 60 * 60 / 1060) < 1e-6,
 	"turret also welded to the hull: fixed, counted where it is")
+-- old tanks: elevation ropes from the gun straight to the hull, beside the vertical Axis. A rope holds nothing in place, so
+-- the turret still turns, whichever joint was made first
+for _, first in ipairs({ true, false }) do
+	local hull, ring, gun = ent(800, Vector(0, 0, 0), 20), ent(200, Vector(0, 0, 20), 20), ent(60, Vector(60, 0, 25), 5)
+	local function ropes() for _ = 1, 4 do join("Rope", gun, hull) end join("WireHydraulic", gun, hull) end
+	if first then ropes() end
+	join("Axis", ring, hull, { LPos1 = Vector(0, 0, 10), LPos2 = Vector(0, 0, 30) })
+	join("Axis", gun, ring, { LPos1 = Vector(60, -5, 25), LPos2 = Vector(60, 5, 25) })
+	if not first then ropes() end
+	local r = SS.Plan(hull, testbed(), { advanced = 0, firmness = 50 })
+	ok(r.turrets == 1 and math.abs(r.swing - 3600) < 1e-6 and math.abs(r.mass - 1060) < 1e-6,
+		("gun roped to the hull is still a turret (ropes made %s): %s groups, swing %s"):format(first and "first" or "last", r.turrets, r.swing))
+end
+local rH, rL = ent(800, Vector(0, 0, 0), 20), ent(60, Vector(60, 0, 25), 5)
+join("Rope", rL, rH)
+local roped = SS.Plan(rH, testbed(), { advanced = 0, firmness = 50 })
+ok(roped.swing == 0 and math.abs(roped.mass - 860) < 1e-6, "a part held only by ropes still counts as weight on the hull")
 local hH, hW = turretRig(60, { hinge = true })
 local hinge = SS.Plan(hH, hW, { advanced = 0, firmness = 50 })
 ok(hinge.swing == 0 and math.abs(hinge.comL.x - 60 * 60 / 1060) < 1e-6, "a horizontal hinge (gun elevation) is not a turret")
@@ -262,7 +279,16 @@ end
 local function mk(t, e1, e2, extra)
 	local c = extra or {}
 	c.Type, c.Ent1, c.Ent2 = t, e1, e2
-	c.Remove = function(self) self.removed = true unreg(e1, self) unreg(e2, self) end
+	-- as in the game: a removed joint that no-collided its pair turns the pair's collisions back on, under any NoCollide left
+	c.Remove = function(self)
+		self.removed = true unreg(e1, self) unreg(e2, self)
+		if self.nocollide == 1 then
+			for _, o in pairs(e1.Constraints) do
+				if o.Type == "NoCollide" and (o.Ent1 == e2 or o.Ent2 == e2) then o.off = true end
+			end
+		end
+	end
+	c.Input = function(self, what) self.off = what == "EnableCollisions" end
 	e1.Constraints[#e1.Constraints + 1] = c
 	e2.Constraints[#e2.Constraints + 1] = c
 	return c
@@ -341,10 +367,11 @@ bp, made = SS.Build(nil, base, wheels, { axles = 0 })
 tick()
 ok(not steer.removed, "car rebuild keeps the builder's own steering socket")
 ok(count(isBearing) == 0 and count(isLink) == 4, "car rebuild removes the bearings (links are left alone)")
-ok(count(function(c) return c.Type == "NoCollide" end) == 6, "car: one no-collide per wheel instead of the bearing")
+local function hullNoCollides() return count(function(c) return c.Type == "NoCollide" and (c.Ent1 == base or c.Ent2 == base) and not c.off end) end
+ok(hullNoCollides() == 6, "car: one no-collide per wheel instead of the bearing")
 SS.Build(nil, base, wheels, { axles = 0 })
 tick()
-ok(count(function(c) return c.Type == "NoCollide" end) == 6, "car rebuild does not stack no-collides")
+ok(hullNoCollides() == 6, "car rebuild does not stack no-collides")
 -- remove takes only the tool's own constraints
 local removedN = SS.Remove(base, wheels)
 ok(not steer.removed and count(isLink) == 0 and count(function(c) return c.Type == "Rope" or c.Type == "Elastic" end) == 0,
@@ -385,6 +412,25 @@ for _, w in ipairs(tws) do w.Constraints = {} end
 tbase.Constraints = {}
 SS.Build(nil, tbase, tws, { axles = 2 })
 ok(ncPairs() == 0, "linked: the links already no-collide every touching pair")
+-- a pair keeps its own no-collide through a change of wheel type, and it must still work afterwards
+local function working()
+	local n, seen = 0, {}
+	for _, w in ipairs(tws) do
+		for _, c in pairs(w.Constraints) do if not seen[c] and c.Type == "NoCollide" and not c.off then n = n + 1 end seen[c] = true end
+	end
+	return n
+end
+for _, e in ipairs({ tbase, unpack(tws) }) do e.Constraints = {} end
+settle() SS.Build(nil, tbase, tws, { axles = 1 }) settle()
+SS.Build(nil, tbase, tws, { axles = 2 }) settle()
+SS.Remove(tbase, tws)
+ok(ncPairs() == 4 and working() < 4, "control: removing the links switches the pairs' collisions back on")
+SS.Build(nil, tbase, tws, { axles = 1 }) settle()
+ok(ncPairs() == 4 and working() == 4, ("tank, linked, Remove, tank: all 4 pairs no-collided again (%d of %d)"):format(working(), ncPairs()))
+-- next neighbours on one side get room to move; wheels across the hull do not
+local row = { Vector(0, 0, 0), Vector(38, 0, 0), Vector(76, 0, 0), Vector(0, 38, 0) }
+ok(#SS.Touching(row, { 10, 10, 10, 10 }, { 0, 0, 0, 38 }) == 2 and #SS.Touching(row, { 10, 10, 10, 10 }) == 0,
+	"touching: neighbours 1.8 radii apart count, the wheel across the hull does not")
 local off = SS.Plan(tbase, tws, { nocollide = 0 })
 ok(hasWarn(off, "touch each other"), "no-collide off: touching wheels get a warning")
 

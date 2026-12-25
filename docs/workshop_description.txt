@@ -19,7 +19,7 @@ Wheels picked, E + right click, and the tank drives off level:
 [*][b]Ready for heavy, old-school physical tanks.[/b] A physical turret counts at the middle of its swing, so the hull sits level whichever way it points. Wheels axled to side plates or old arms are freed onto the new springs. One GMod Elastic tops out at 50000 of stiffness, so heavy wheels get several springs side by side and really are as firm as the HUD says.
 [*][b]It holds your ride height.[/b] Springs are preloaded, so the hull sits level where you built it instead of sagging.
 [*][b]Built to stay stable.[/b] Damping and stiffness stay below the point where Source physics starts jittering light wheels or a light hull, and the tool tells you when it had to hold back.
-[*][b]One button for the best settings.[/b] Optimize suspension for baseplate tries the whole range on your vehicle and sets the menu for you.
+[*][b]One button for the best settings.[/b] Optimize suspension for baseplate drives a model of your vehicle over rough ground and works out where every rope and spring goes, how stiff and how damped, for that vehicle alone.
 [*][b]Weight off centre, baseplate at an angle?[/b] It balances every wheel's load and lines the suspension up with the wheels.
 [*][b]A few sliders.[/b] Firmness, Ride height and Travel angle, plus the wheels it makes. Tick [i]Show every setting[/i] and open just the settings you want (frequency, damping, bump stops and more): the rest stays automatic. Hover any setting for what it does.
 [/list]
@@ -45,7 +45,7 @@ The menu shows a live animation of [i]your[/i] vehicle on [i]your[/i] settings: 
 [*][b]Only stock GMod constraints[/b] (about 4 per wheel, a no-collide between neighbours, and a few more springs on heavy wheels). With your own wheels, AdvDupe2 dupes paste and drive [b]even on servers without this addon[/b], rotated pastes included; generated wheels carry Make Spherical's dupe data, so they paste as spheres wherever Make Spherical or this addon is installed.
 [*][b]Nothing runs on the server after building.[/b] A finished suspension is only stock constraints, the same ones you can place by hand (each spring and rope counts as one entity on the server), and a generated wheel has no server-side per-tick code. Generated wheels count toward your prop limit.
 [*][b]Paced building.[/b] Constraint work is paced per server tick: a normal tank builds instantly, a 24-wheel monster takes a few ticks, and players building at once take turns.
-[*][b]No content to download.[/b] Lua only, under 450 KB. No dependencies.
+[*][b]No content to download.[/b] Lua only, under 500 KB. No dependencies.
 [*][b]Prop protection aware.[/b] Only works on props you may tool (your prop protection addon decides; without one, your own props), and everything it makes is undoable and counted under your constraints for cleanup.
 [*][b]Server owners:[/b] smarter_suspension_max_wheels (default 24, 0 = no limit) caps the wheels per build; smarter_suspension_max_springs (default 10) caps the springs side by side on one wheel. Restrict the tool with your admin mod (CAMI privilege "Smarter Suspension") or smarter_suspension_access (0 everyone, 1 admins, 2 superadmins).
 [*][b]English, Spanish (Español), Russian (Русский) and Simplified Chinese (简体中文).[/b] Follows your Garry's Mod language setting.

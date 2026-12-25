@@ -1,5 +1,6 @@
 -- Any vehicle: fifteen odd builds (weight off centre, tilted and turned baseplates, raised sprockets, a trike, 30 kg to
 -- 40 t) through SS.Plan and SS.Optimize, then the Optimize button itself. Entities have real rotations here.
+SysTime = os.clock
 -- luajit tests/test_any_vehicle.lua
 local fails, checks = 0, 0
 local function ok(c, msg) checks = checks + 1 if not c then fails = fails + 1 print("FAIL " .. msg) end end
@@ -111,6 +112,23 @@ do
 	ok(flipped.forward:Dot(p.forward) < -0.9999, "Flip front direction still flips it")
 end
 
+-- the guns say which end is the front; Flip front direction turns whatever was found
+do
+	local b, ws = FLEET[3][2], FLEET[3][3]
+	local plain = SS.Plan(b, ws, { advanced = 0 }).forward
+	local dir = -worldOf(b, plain)
+	local gun = { IsValid = function() return true end, IsWorld = function() return false end, GetClass = function() return "acf_gun" end, GetForward = function() return dir end, GetChildren = function() return {} end }
+	local old = b.GetChildren
+	b.GetChildren = function() return { gun } end
+	ok(SS.GunFront(b, plain) == -1, "a gun pointing the other way is seen")
+	b.GetChildren = old
+	ok(SS.GunFront(b, plain) == 0, "no gun: nothing to say")
+	dir = worldOf(b, SS.Plan(b, ws, { advanced = 0 }).right)
+	b.GetChildren = function() return { gun } end
+	ok(SS.GunFront(b, plain) == 0, "a gun pointing sideways does not count")
+	b.GetChildren = old
+end
+
 -- the button: finds the wheels an earlier build hung on the baseplate, spreads its tries over ticks, fills the menu
 local queue, notes, cmds, now = {}, {}, {}, 0
 timer = { Simple = function(_, fn) queue[#queue + 1] = fn end }
@@ -141,9 +159,11 @@ local ticks = 0
 while #queue > 0 do ticks = ticks + 1 table.remove(queue, 1)() end
 ok(ticks > 5, "the tries are spread over ticks: " .. ticks)
 local all = table.concat(cmds, "\n")
-ok(all:find('smarter_suspension_firmness "%d+"') and all:find('smarter_suspension_wheel_ratio "2"', 1, true)
+ok(all:find('smarter_suspension_firmness "%d+"') and all:find('smarter_suspension_wheel_ratio "0"', 1, true)
 	and all:find('smarter_suspension_manual ""', 1, true), "the menu receives the result: " .. all:gsub("\n", "; "))
-ok(not t.SSTuning and notes[#notes - 1]:find("^Optimized for a steady gun: Firmness"), "and the player is told: " .. tostring(notes[#notes - 1]))
+local said = table.concat(notes, "\n")
+ok(not t.SSTuning and said:find("Working out a suspension", 1, true) and (said:find("has its own suspension now", 1, true) or said:find("Optimized for a steady gun: Firmness", 1, true)),
+	"and the player is told: " .. said)
 
 print(("any vehicle: %d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

@@ -12,7 +12,7 @@ TOOL.Information = {
 }
 
 TOOL.ClientConVar = {
-	advanced = "0", firmness = "50", axles = "1", wheel_ratio = "0",
+	advanced = "0", firmness = "50", axles = "1", wheel_ratio = "0", tune_mass = "0", tune_forward = "0",
 	frequency = "3", damping_ratio = "0.45", equal_stiffness = "0", bias = "0", rdamping = "1",
 	travel_angle = "0", auto_angle = "0", bump_height = "12", ride_offset = "0",
 	arm_length = "1000", spring_length = "100", radius = "0", flip_front = "0", swap_axes = "0", nocollide = "1",
@@ -26,7 +26,7 @@ TOOL.ClientConVar = {
 
 local MODE = "smarter_suspension"
 local SETTINGS = {
-	"advanced", "firmness", "axles", "wheel_ratio", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
+	"advanced", "firmness", "axles", "wheel_ratio", "tune_mass", "tune_forward", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
 	"ride_offset", "arm_length", "spring_length", "radius", "flip_front", "swap_axes", "nocollide", "up_limit",
 	"cap_com", "droop_limit", "override_constant", "override_damping", "override_preload",
 	"gen_length", "gen_wheels", "gen_diameter", "gen_height", "gen_gap", "gen_row",
@@ -241,11 +241,31 @@ if SERVER then
 		for i, w in ipairs(wheels) do list[i] = w end
 		local cfg = self:SSSettings()
 		local co = coroutine.create(function()
-			return SmarterSuspension.Optimize(base, #list > 0 and list or nil, cfg, coroutine.yield)
+			local res, err = SmarterSuspension.Optimize(base, #list > 0 and list or nil, cfg, coroutine.yield)
+			if not res then return res, err end
+			-- then this vehicle's own suspension, on the settings that will be sent back below
+			local use = {}
+			for k, v in pairs(cfg) do use[k] = v end
+			for k, v in pairs(res.set) do use[k] = v end
+			notify(ply, "Working out a suspension for this vehicle alone. It takes a few minutes; you can keep playing.", N_HINT)
+			local function rest() if SysTime() - self.SSStep > 0.004 then coroutine.yield() end end -- 4 ms of a 15 ms tick
+			if #list > 0 then
+				res.own, res.why = SmarterSuspension.Tailor(base, list, use, rest)
+			else
+				local own, set = SmarterSuspension.TailorGenerated(base, use, rest)
+				if own then
+					res.own = own
+					for k, v in pairs(set) do res.set[k] = v end
+				else
+					res.why = set
+				end
+			end
+			return res
 		end)
 		self.SSTuning = true
 		local function step()
 			if not IsValid(ply) then self.SSTuning = nil return end
+			self.SSStep = SysTime()
 			local okRun, res, err = coroutine.resume(co)
 			if okRun and coroutine.status(co) ~= "dead" then timer.Simple(0, step) return end
 			self.SSTuning = nil
@@ -256,6 +276,15 @@ if SERVER then
 			end
 			for k, v in pairs(res.set) do ply:ConCommand("smarter_suspension_" .. k .. ' "' .. v .. '"') end
 			self.SSForce = true
+			if res.own then
+				local o = res.own
+				notify(ply, o.plain and ("This vehicle has its own suspension now: the tool's test drive shakes it %.0f%% less than ordinary springs. Build to use it."):format((1 - o.rate / o.plain) * 100)
+					or "This vehicle has its own suspension now. Build to use it.", N_GENERIC)
+				notify(ply, "It rides best toward the yellow arrow. If that is the back, flip Front direction in the advanced menu and optimize again.", N_HINT)
+				return
+			elseif res.why then
+				notify(ply, res.why, N_HINT)
+			end
 			notify(ply, ("Optimized for a steady gun: Firmness %d, Travel angle %d, leans %.1f deg in hard turns. Build to use it.")
 				:format(res.set.firmness, res.set.travel_angle, res.metrics.lean), N_GENERIC)
 			if res.set.wheel_ratio > 0 then
@@ -340,6 +369,8 @@ if SERVER then
 			wVec(st.cL)
 			for _, k in ipairs(STATION_NUMS) do wNum(st[k]) end
 			wOpt(st.ul) wOpt(st.dl)
+			net.WriteBool(st.a1 ~= nil) -- a tailored layout: where its two ropes and its spring end on the hull
+			if st.a1 then wVec(st.a1) wVec(st.a2) wVec(st.sL) end
 		end
 	end
 
@@ -381,6 +412,7 @@ if SERVER then
 				m = st.load > 0 and round(st.massShare, 0) or 0, f = round(st.frequency, 2), z = round(st.zeta, 2),
 				wm = round(st.wheelMass, 0), r = round(st.radius, 1), ul = st.upLimit and round(st.upLimit, 1),
 				dl = st.droopLimit and round(st.droopLimit, 1),
+				a1 = st.arms and round(st.arms[1], 1), a2 = st.arms and round(st.arms[2], 1), sL = st.springL and round(st.springL, 1),
 			}
 		end
 		return view
@@ -538,6 +570,7 @@ if CLIENT then
 			local st = { e = net.ReadUInt(16), cL = rVec() }
 			for _, k in ipairs(STATION_NUMS) do st[k] = rNum() end
 			st.ul, st.dl = rOpt(), rOpt()
+			if net.ReadBool() then st.a1, st.a2, st.sL = rVec(), rVec(), rVec() end
 			v.stations[i] = st
 		end
 		return v
@@ -781,9 +814,15 @@ if CLIENT then
 			.. "check the wheels it found, then press this; they stay where they are. Mass is read from everything physically constrained to the baseplate; "
 			.. "parented props are ignored. Dupe with AdvDupe2.")
 		tip(button(cp, "Optimize suspension for baseplate", "smarter_suspension_optimize"),
-			"Pick the baseplate (and your wheels, if you placed them), press this, then Build. Tries the whole Firmness range on your vehicle's real weight, "
-			.. "balance and wheels, and sets the menu to what holds a gun steadiest over rough ground, a hard turn and a hard stop. Every "
-			.. "other tuning setting goes back to automatic. Ride height, wheel type, wheel size and hull height stay yours.")
+			"Pick the baseplate and your wheels, press this, then Build. The tool test drives hundreds of suspensions on your vehicle's real weight, "
+			.. "balance and wheels, and works out where every rope and spring goes for this vehicle alone. "
+			.. "Moving Firmness, Wheel mass or another tuning setting afterwards goes back to ordinary springs. Ride height, wheel type, wheel size and hull height stay yours.")
+		tip(check(cp, "Optimize may change wheel weight", "smarter_suspension_tune_mass"),
+			"Off: your wheels keep their weight and the tool gets the most out of them. On: Optimize also picks the wheels' weight. "
+			.. "Light wheels shake the hull far less, so this is the biggest single gain, most of all on a light baseplate.")
+		tip(check(cp, "Mostly drives forward", "smarter_suspension_tune_forward"),
+			"Off: Optimize keeps the vehicle steady in reverse too. On: the wheels may lean back as they rise, so they give way to bumps. "
+			.. "The hull shakes less going forward, but reversing fast over bumps can trip it.")
 		tip(button(cp, "Remove suspension from selected wheels", "smarter_suspension_remove"),
 			"Takes this tool's constraints off the selected wheels and puts back their old masses (or E + Reload). With only "
 			.. "the baseplate picked, removes the wheels the tool made for it.")
@@ -861,7 +900,7 @@ if CLIENT then
 		knob(cp, "spring_length", "Spring length", "Automatic: sized to fit the preload. Must be longer than the preload.",
 			function() return rideSlider(cp, "", "spring_length", 20, 400, 0) end)
 		knob(cp, "direction", "Front direction",
-			"Automatic: found from the wheel layout. Open only if the yellow arrow on the baseplate points the wrong way.",
+			"Automatic: where the guns point, else found from the wheel layout. Open only if the yellow arrow on the baseplate points the wrong way.",
 			function()
 				return check(cp, "Flip front direction", "smarter_suspension_flip_front"),
 					check(cp, "Swap forward/side axes (if the arrow points sideways)", "smarter_suspension_swap_axes")

@@ -118,7 +118,7 @@ local SS = SmarterSuspension
 local box = { x0 = -100, x1 = 100, y0 = -50, y1 = 50, z0 = -20, z1 = 20 }
 local l = Lay.layout(box, { gen_gap = 2, gen_row = 85 }, 2000)
 ok(l.n >= 2 and l.n <= Lay.MAX_PER_SIDE and #l.slots == 2 * l.n, ("auto count %d a side, %d slots"):format(l.n, #l.slots))
-ok(math.abs(l.d - 0.55 * 40 - 0) < 1e-9 or l.d == 0.12 * 200, ("auto diameter from the hull height (clamped): %.1f"):format(l.d))
+ok(math.abs(l.d - math.min(Lay.SMALLEST * 200, Lay.trackSpan(l.n) * 170 / ((l.n - 1) * Lay.FILL))) < 1e-9, ("a thin hull still gets wheels a fifth of its length, or as big as fit: %.1f"):format(l.d))
 ok(math.abs(l.ground - (box.z0 - l.height)) < 1e-9 and math.abs(l.z - (l.ground + l.d / 2)) < 1e-9,
 	"wheel centres sit one radius above the ground, the hull bottom Hull height above it")
 for _, s in ipairs(l.slots) do
@@ -129,7 +129,7 @@ ok(math.abs(l.slots[1].x + l.slots[l.n].x) < 1e-9 and l.slots[1].y == -l.slots[l
 ok(math.abs(l.mass - 2000 / (2 * l.n) / Lay.RATIO) < 1e-9, "wheel mass: hull weight per wheel over 2.2")
 ok(l.w == l.d, "the wheels are spheres: as wide as they are tall")
 local set = Lay.layout(box, { gen_wheels = 5, gen_gap = -10, gen_height = 30, wheel_ratio = 4 }, 2000)
-ok(set.n == 5 and math.abs(set.d - math.min(math.max(0.55 * 40, 0.12 * 200), Lay.trackSpan(5) * 170 / (4 * Lay.FILL))) < 1e-9,
+ok(set.n == 5 and math.abs(set.d - math.min(math.max(0.55 * 40, Lay.SMALLEST * 200), Lay.trackSpan(5) * 170 / (4 * Lay.FILL))) < 1e-9,
 	("5 a side: half the hull's height, no bigger than fits along the track: %.1f"):format(set.d))
 ok(set.height == 30 and math.abs(set.y - (50 - 10 + set.d / 2)) < 1e-9 and set.mass == 2000 / 10 / 4,
 	"Hull height, a gap below 0 (under the hull) and Wheel mass are used as given")
@@ -385,6 +385,27 @@ do
 		"generated: firmness found, count automatic, wheel mass left to the layout")
 	ok(r and r.plan.gen.lay.d == 40 and r.plan.gen.lay.height == 25 and r.set.gen_diameter == nil, "generated: wheel size and hull height stay the player's")
 	ok(#created == before or created[#created].sphere == nil, "optimizing spawns no wheels")
+end
+
+-- the full search on a bare baseplate: count, spacing and weight chosen too, and both the preview and the build use it
+do
+	local b = prop(1200, Vector(0, 0, 200), 90, 45, 3)
+	local cfg = { advanced = 0, firmness = 50, axles = 1, travel_angle = 10, gen_height = 25, ride_offset = 5 }
+	SS.TailorTries, SS.TailorTrial = 200, 40 math.randomseed(5)
+	local before = #created
+	local fig, set = SS.TailorGenerated(b, cfg)
+	ok(fig, "searches made wheels: " .. tostring(set))
+	ok(#created == before, "searching spawns no wheels")
+	if fig then
+		for k, v in pairs(set) do cfg[k] = v end
+		local p, err = SS.PlanGenerated(b, cfg)
+		ok(p and p.tailored, "the preview plans the found suspension: " .. tostring(err))
+		print(("made wheels: %d a side, %.0f kg each, %d constraints, %.1f against %.1f deg/s"):format(set.gen_wheels, p.stations[1].wheelMass, fig.constraints, fig.rate, fig.plain or -1))
+		ok(#p.stations <= 10 and fig.constraints <= 50, "at most 11 physical props and 50 constraints")
+		ok(p.gen.lay.height == 30, "hull height and ride height stay the player's, got " .. p.gen.lay.height)
+		cfg.gen_wheels = set.gen_wheels == 3 and 4 or 3
+		ok(not SS.PlanGenerated(b, cfg).tailored, "another wheel count hands back ordinary springs")
+	end
 end
 
 print(("generate test: %d checks, %d failures"):format(checks, fails))

@@ -1,5 +1,5 @@
 -- Smarter Suspension client visuals, Half-Life 2 style.
--- Rules (full list in DESIGN.md): look like the base game's HEV HUD (amber, rounded black boxes, weapon-selection slots,
+-- Rules (full list in docs/DESIGN.md): look like the base game's HEV HUD (amber, rounded black boxes, weapon-selection slots,
 -- HEV corner brackets), one shape language in the HUD and the menu, nothing that reads as a stock GMod tool (no hint panel,
 -- stock crosshair, halo or Derma widgets), show physical things instead of numbers and keep exact numbers behind "aim at it".
 -- Presentation only: it reads the preview the server sends.
@@ -557,11 +557,19 @@ local function buildRig(view, base)
 		local rad = st.r or (IsValid(wheel) and wheel:BoundingRadius()) or 20
 		local up, dn = st.ul or bump, st.dl or mmax(st.p or 0, 3)
 		stCenter[i] = c
-		addSeg(i, "spring", c, c + tW * springLen)
+		addSeg(i, "spring", c, st.sL and base:LocalToWorld(st.sL) or c + tW * springLen)
 		local d1, d2 = aW * side + rW, aW * side - rW
-		-- Arms show their direction as short stubs; the real ropes are R long and would stab through the floor.
-		addSeg(i, "arm", c, c + d1 * mmin(k, ARM_STUB))
-		addSeg(i, "arm", c, c + d2 * mmin(k, ARM_STUB))
+		if st.a1 then -- a tailored layout: the real ends, or a stub toward them when they are far off
+			d1, d2 = base:LocalToWorld(st.a1) - c, base:LocalToWorld(st.a2) - c
+			if d1:Length() > 200 then d1 = d1:GetNormalized() * ARM_STUB end
+			if d2:Length() > 200 then d2 = d2:GetNormalized() * ARM_STUB end
+			addSeg(i, "arm", c, c + d1)
+			addSeg(i, "arm", c, c + d2)
+		else
+			-- Arms show their direction as short stubs; the real ropes are R long and would stab through the floor.
+			addSeg(i, "arm", c, c + d1 * mmin(k, ARM_STUB))
+			addSeg(i, "arm", c, c + d2 * mmin(k, ARM_STUB))
+		end
 		if view.axles ~= 0 then addSeg(i, "axle", c - rW * (rad * 1.1), c + rW * (rad * 1.1)) end
 		stTravel[i] = addSeg(i, "travel", c - tW * dn, c + tW * up)
 	end
