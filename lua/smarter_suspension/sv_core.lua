@@ -19,6 +19,7 @@ local SSMath = include("smarter_suspension/math.lua")
 local SSMotion = include("smarter_suspension/motion.lua")
 local SSLayout = include("smarter_suspension/layout.lua")
 local SSTailor = include("smarter_suspension/tailor.lua")
+local SSRecord = include("smarter_suspension/record.lua")
 local SSShape = include("smarter_suspension/wheel_shape.lua")
 local SSHandling = include("smarter_suspension/handling.lua")
 -- Generated wheels' surface. Grip = 0.907 x min(tyre x ground, 1) (handling.lua, measured): jeeptire (1.337) on any
@@ -33,7 +34,7 @@ local math_cos, math_sin, math_rad, math_max, math_min, math_abs =
 SS.Defaults = {
 	advanced = 1, firmness = 50, -- callers that pass no mode keep full control; the tool menu starts simple
 	axles = 1, -- 0 car (no bearings), 1 tank (bearings), 2 linked (bearings + each side spins together)
-	wheel_ratio = 0, tune_mass = 0, tune_forward = 0, -- 0 keeps the wheel masses; > 0 gives every wheel (hull mass / wheel count) / wheel_ratio on build
+	wheel_ratio = 0, tune_mass = 0, use_optimized = 1, ride_reverse = 50, -- 0 keeps the wheel masses; > 0 gives every wheel (hull mass / wheel count) / wheel_ratio on build
 	frequency = 3, damping_ratio = 0.45, mode = 1, bias = 0, rdamping = 1,
 	travel_angle = 0, auto_angle = 0, bump_height = 12, ride_offset = 0,
 	arm_length = 1000, spring_length = 100, radius = 0, flip_front = 0, swap_axes = 0, nocollide = 1,
@@ -555,7 +556,7 @@ function SS.Plan(base, wheels, cfg, opts)
 
 	local centersL = {}
 	for i, w in ipairs(list) do
-		centersL[i] = base:WorldToLocal(w:GetPhysicsObject():LocalToWorld(wheelCenterLocal(w)))
+		centersL[i] = opts and opts.at and opts.at[w] or base:WorldToLocal(w:GetPhysicsObject():LocalToWorld(wheelCenterLocal(w)))
 	end
 	local radiusSetting = num(cfg, "radius")
 	local radii, radiusSum = {}, 0
@@ -591,8 +592,12 @@ function SS.Plan(base, wheels, cfg, opts)
 			or w:GetPhysicsObject():GetMass()
 	end
 	-- a suspension worked out for exactly this vehicle (SS.Tailor), while its wheels, weight and settings are unchanged
-	local fit = not (opts and opts.plain) and SS.TailorFor(base, list, centersL, mass, comL, cfg) or nil
-	if fit and fit.wheelMass then for i in ipairs(list) do wheelMasses[i] = fit.wheelMass end end
+	local fit, unused
+	if not (opts and opts.plain) then fit, unused = SS.TailorFor(base, list, centersL, mass, comL, cfg, radii, wheelMasses, fwd, opts) end
+	if fit then -- as they were tested: where the wheels stood (a built suspension moves them) and, if it may set it, their weight
+		centersL = {}
+		for i, w in ipairs(list) do centersL[i], wheelMasses[i] = fit.at[w].centerL, fit.at[w].wheelMass or wheelMasses[i] end
+	end
 
 	local angle = num(cfg, "travel_angle")
 	if num(cfg, "auto_angle") ~= 0 then angle = SSMath.bumpAngle(radiusSum / #list, num(cfg, "bump_height")) end
@@ -604,6 +609,9 @@ function SS.Plan(base, wheels, cfg, opts)
 		xs[i], ys[i], bottoms[i] = d:Dot(fwd), d:Dot(right), d:Dot(up) - radii[i]
 	end
 	local _, _, lifted = SSMath.groundLoads(xs, ys, mass, bottoms, radii)
+	-- the rigid hull's own mass and inertia: how hard one physics step may push it (SSMath.stepCheck)
+	local rigidM, Iroll, Ipitch = SS.HullInertia(body.rigid, comW, worldDir(base, fwd):GetNormalized(),
+		worldDir(base, right):GetNormalized())
 	local frequency, firmLimited = math_max(0.1, num(cfg, "frequency")), false
 	if solveF or solveB then
 		-- the frequency that gives the chosen hard-turn lean on this vehicle's own geometry, and the firmest rear
@@ -611,8 +619,8 @@ function SS.Plan(base, wheels, cfg, opts)
 		-- every 0.4 s while held
 		local tick = (engine and engine.TickInterval and engine.TickInterval()) or (1 / 66)
 		local fixF, fixB = not solveF and frequency or nil, not solveB and num(cfg, "bias") or nil
-		local zs, wms, key = {}, {}, { ("%.0f|%.0f|%g|%.3f|%g|%g|%s|%s"):format(mass, swing, num(cfg, "firmness"), tick,
-			num(cfg, "damping_ratio"), num(cfg, "mode"), tostring(fixF), tostring(fixB)) }
+		local zs, wms, key = {}, {}, { ("%.0f|%.0f|%g|%.3f|%g|%g|%s|%s|%.3g|%.3g|%.3g"):format(mass, swing, num(cfg, "firmness"), tick,
+			num(cfg, "damping_ratio"), num(cfg, "mode"), tostring(fixF), tostring(fixB), rigidM, Iroll, Ipitch) }
 		for i, w in ipairs(list) do
 			zs[i], wms[i] = (centersL[i] - comL):Dot(up), wheelMasses[i]
 			key[#key + 1] = ("%.0f,%.0f,%.0f,%.0f,%.0f"):format(xs[i], ys[i], zs[i], radii[i], wms[i])
@@ -624,11 +632,13 @@ function SS.Plan(base, wheels, cfg, opts)
 				local p = SSMath.plan({ xs = xs, ys = ys, bottoms = bottoms, radii = radii, sprungMass = mass, gravity = gravity, frequency = f,
 					dampingRatio = num(cfg, "damping_ratio"), mode = num(cfg, "mode"), bias = b, travelAngle = 0, rideOffset = 0,
 					overrideConstant = 0, overrideDamping = 0, overridePreload = -1, kMax = SS.SpringMax * SS.MaxSprings() })
-				local veh = { mass = mass, h = 0, swing = swing, stations = {} }
+				local veh, st = { mass = mass, h = 0, swing = swing, stations = {} }, {}
+				for i, s in ipairs(p.stations) do st[i] = { s.constant, math_min(s.damping, SSMath.wheelDamping(s.constant, wms[i], tick)) } end
+				local _, ease = SSMath.stabilize(st, xs, ys, wms, rigidM, Iroll, Ipitch, tick) -- the damping it will really get
 				for i, s in ipairs(p.stations) do
 					veh.stations[#veh.stations + 1] = not (lifted and lifted[i]) and { x = xs[i], y = ys[i], z = zs[i], r = radii[i],
 						k = s.constant, m = s.mass, wm = wms[i],
-						c = math_min(s.damping, 0.62 * wms[i] / math_max(tick, 1e-4)) } or nil -- raised wheels do not hold the hull up
+						c = st[i][2] * ease } or nil -- raised wheels do not hold the hull up
 				end
 				return veh
 			end
@@ -650,9 +660,6 @@ function SS.Plan(base, wheels, cfg, opts)
 		overridePreload = num(cfg, "override_preload"), kMax = SS.SpringMax * SS.MaxSprings(),
 	})
 
-	-- the rigid hull's own mass and inertia, for the physics-step stability check after the stations are made
-	local rigidM, Iroll, Ipitch = SS.HullInertia(body.rigid, comW, worldDir(base, fwd):GetNormalized(),
-		worldDir(base, right):GetNormalized())
 	local tickDt = (engine and engine.TickInterval and engine.TickInterval()) or (1 / 66)
 
 	local cosA, sinA = math_cos(math_rad(angle)), math_sin(math_rad(angle))
@@ -680,6 +687,7 @@ function SS.Plan(base, wheels, cfg, opts)
 	-- has already dealt with is a note: a sound build shows no warnings.
 	local function warn(text) plan.warnings[#plan.warnings + 1] = text end
 	local function note(text) plan.notes[#plan.notes + 1] = text end
+	if unused then warn(unused) end -- it was optimized, and this is why that is not what Build will make
 	if plan.lifted then
 		local up_ = 0
 		for _ in pairs(plan.lifted) do up_ = up_ + 1 end
@@ -730,11 +738,10 @@ function SS.Plan(base, wheels, cfg, opts)
 		end
 		local wm = wheelMasses[i]
 		wheelMassSum = wheelMassSum + wm
-		-- Stability cap: a damper pushes the wheel by c * velocity every physics tick. Measured natively, an 88 kg
-		-- wheel shakes violently once c * tick / wheel mass passes about 0.8 (0.54 and 0.69 were fine), so keep 0.62.
+		-- The step check below keeps the whole vehicle inside what one physics step can follow. This cap only keeps one light
+		-- wheel from costing all the others their damping.
 		if num(cfg, "override_damping") <= 0 then
-			local tick = (engine and engine.TickInterval and engine.TickInterval()) or (1 / 66)
-			local cmax = 0.62 * wm / math_max(tick, 1e-4)
+			local cmax = SSMath.wheelDamping(s.constant, wm, tickDt)
 			if s.damping > cmax then
 				cappedShare = math_min(cappedShare, cmax / s.damping)
 				s.zeta = s.zeta * cmax / s.damping
@@ -757,7 +764,7 @@ function SS.Plan(base, wheels, cfg, opts)
 		plan.stations[i] = {
 			wheel = w, centerL = centersL[i], radius = radii[i], wheelMass = wm,
 			ratio = s.mass / math_max(wm, 1e-6),
-			load = s.load, massShare = s.mass, constant = s.constant, damping = s.damping, springs = SS.SpringCount(s.constant),
+			load = s.load, massShare = s.mass, constant = s.constant, damping = s.damping, springs = SS.SpringCount(s.constant, s.damping),
 			preload = s.preload, frequency = s.frequency, zeta = s.zeta,
 			upLimit = limit, droopLimit = droop > 0 and droop or nil,
 		}
@@ -770,13 +777,13 @@ function SS.Plan(base, wheels, cfg, opts)
 	end
 	plan.wheelMass = wheelMassSum
 	if fit then
-		plan.tailored, preloadTight, capped = fit.figures, false, 0
-		if fit.wheelMass then plan.setWheelMass = true end
+		plan.tailored, plan.ordinary, preloadTight, capped = fit.figures, fit.plain, false, 0
+		plan.setWheelMass = fit.setsMass
 		for _, st in ipairs(plan.stations) do
 			local t = fit.at[st.wheel]
 			st.arms, st.springL, st.load = t.arms, t.springL, t.load
-			st.constant, st.damping, st.preload = t.constant, t.damping, t.preload + num(cfg, "ride_offset")
-			st.springs, st.massShare = SS.SpringCount(t.constant), t.load / gravity
+			st.constant, st.damping, st.preload = t.constant, t.damping, t.preload
+			st.springs, st.massShare = SS.SpringCount(t.constant, t.damping), t.load / gravity
 			st.frequency, st.zeta, st.ratio = t.frequency, t.zeta, st.massShare / math_max(st.wheelMass, 1e-6)
 		end
 	end
@@ -785,24 +792,32 @@ function SS.Plan(base, wheels, cfg, opts)
 	end
 	-- Physics-step stability (SSMath.stepCheck): a light hull on stiff, well damped springs can rattle itself apart.
 	-- Automatic values are brought back under the limit (damping first); values the player set are kept and warned about.
+	local stepMass = {}
 	local function stepState()
 		local st = {}
-		for i, p in ipairs(plan.stations) do st[i] = { p.constant, p.damping } end
+		for i, p in ipairs(plan.stations) do
+			local t, u, rise = fit and fit.at[p.wheel], 1, 1
+			if t then -- its spring acts along its arm's path, and a wheel on a slanted path is as hard to lift as a heavier one
+				rise = math_max(t.path:Dot(up), 0.2)
+				u = (t.springL - t.centerL):GetNormalized():Dot(t.path) / rise
+			end
+			st[i], stepMass[i] = { p.constant * u * u, p.damping * u * u }, wheelMasses[i] / (rise * rise)
+		end
 		return st
 	end
-	local q, qMode = SSMath.stepCheck(stepState(), xs, ys, wheelMasses, rigidM, Iroll, Ipitch, tickDt)
+	local q, qMode = SSMath.stepCheck(stepState(), xs, ys, stepMass, rigidM, Iroll, Ipitch, tickDt)
 	plan.stepQ, plan.stepMode = q, qMode
 	if q > SSMath.STEP_Q and not fit then -- a tailored layout keeps its own limit (tailor.lua)
 		local ownK, ownC = num(cfg, "override_constant") > 0, num(cfg, "override_damping") > 0
 		if ownK or ownC then
 			warn(("Too stiff for one physics step on this hull (%s): it may rattle. Lower Spring constant or Damping."):format(qMode))
 		else
-			local sk, sd = SSMath.stabilize(stepState(), xs, ys, wheelMasses, rigidM, Iroll, Ipitch, tickDt)
+			local sk, sd = SSMath.stabilize(stepState(), xs, ys, stepMass, rigidM, Iroll, Ipitch, tickDt)
 			local cosT = math_max(cosA, 0.2)
 			local ride = num(cfg, "ride_offset") / cosT
 			for _, p in ipairs(plan.stations) do
 				p.constant, p.damping = p.constant * sk, p.damping * sd
-				p.springs = SS.SpringCount(p.constant)
+				p.springs = SS.SpringCount(p.constant, p.damping)
 				if num(cfg, "override_preload") < 0 then p.preload = (p.preload - ride) / sk + ride end
 				p.frequency = math.sqrt(p.constant / math_max(p.massShare, 1e-6)) / (2 * math.pi)
 				p.zeta = p.damping / (2 * math.sqrt(p.constant * math_max(p.massShare, 1e-6)))
@@ -810,7 +825,7 @@ function SS.Plan(base, wheels, cfg, opts)
 			end
 			if sk < 1 then plan.frequency = plan.frequency * math.sqrt(sk) end
 			plan.stepScale = { sk, sd }
-			plan.stepQ = SSMath.stepCheck(stepState(), xs, ys, wheelMasses, rigidM, Iroll, Ipitch, tickDt)
+			plan.stepQ = SSMath.stepCheck(stepState(), xs, ys, stepMass, rigidM, Iroll, Ipitch, tickDt)
 			-- The limit does not depend on the hull's weight: springs, dampers and (with the Wheel mass slider) the wheels all
 			-- scale with it. Roll and pitch are set by how far the wheels sit from the middle against how far the weight
 			-- spreads (radius of gyration): each spring turns the hull (spread / gyration)^2 times harder than it lifts it.
@@ -853,9 +868,8 @@ function SS.Plan(base, wheels, cfg, opts)
 	end
 	-- after the physics-step guard eased damping, every wheel is under its own cap and that warning already gives the share
 	if capped > 0 and not (plan.stepScale and plan.stepScale[2] < 1) then
-		-- Why: a damper pushes a wheel by (damping x speed) every physics tick; past about 0.62 x the wheel's mass per
-		-- tick that push overshoots and the wheel shakes. So wheels that are light for their share of the hull cannot take
-		-- the full damping. Only name controls the open menu has: the Wheel mass slider is in both.
+		-- Why: a damper pushes its wheel by (damping x speed) every physics step, and past SSMath.wheelDamping that push
+		-- overshoots and the wheel shakes. Only name controls the open menu has: the Wheel mass slider is in both.
 		local fix
 		if wheelRatio > 0 then
 			fix = "Lower the Wheel mass slider (heavier wheels) or soften Firmness."
@@ -869,7 +883,7 @@ function SS.Plan(base, wheels, cfg, opts)
 	end
 	-- A tilted travel axis takes sin(angle) of each wheel's driving and braking force on the spring: scrubbing in turns
 	-- then pumps it (measured with real ACF drive: front-wheel spin jitter in a turn about 3x at 45 deg, 2x at 20, vs 0).
-	if math_abs(angle) > 20 then
+	if math_abs(angle) > 20 and not fit then
 		note(("Travel angle %.0f deg puts %.0f%% of each wheel's driving and braking force on its spring, so driven wheels shake in turns. 0 to 20 deg drives smoother.")
 			:format(math_abs(angle), math_abs(sinA) * 100))
 	end
@@ -881,8 +895,6 @@ function SS.Plan(base, wheels, cfg, opts)
 	plan.ratio = ratio
 	if ratio < 1 then
 		note(("Wheels outweigh their share of hull (%.1f:1): steady, but bumps shove the hull. Raise the Wheel mass slider to 1 or more, or use lighter wheels."):format(ratio))
-	elseif ratio > 5 then
-		note(("Wheels are very light for this hull (%.1f:1): they may chatter or bounce. Set the Wheel mass slider to about 2, or use heavier wheels."):format(ratio))
 	end
 
 	-- Whole-vehicle tip-over from the real geometry (any wheel size or placement): how hard a sideways or fore-aft push
@@ -1052,20 +1064,22 @@ function SS.RemoveWheelLinks(wheels, gone)
 	return removed
 end
 
-local function rope(base, wheel, centerLocal, anchorW, addLength, rigid)
+-- homeW: where the wheel's centre belongs (nil: where it is now). The game takes the rope's length from this call.
+local function rope(base, wheel, centerLocal, anchorW, addLength, rigid, homeW)
 	local lpos = base:WorldToLocal(anchorW)
-	local length = anchorW:Distance(wheel:GetPhysicsObject():LocalToWorld(centerLocal))
+	local length = anchorW:Distance(homeW or wheel:GetPhysicsObject():LocalToWorld(centerLocal))
 	return constraint.Rope(base, wheel, 0, 0, lpos, centerLocal, length, addLength, 0, 0, "cable/cable", rigid)
 end
 
 -- A phys_spring (every Elastic) delivers at most SPRING_MAX of stiffness, whatever constant it is given: measured
 -- natively (selftest ss_stiffprobe.lua), 40000 is delivered in full and 60000 or 150000 give 50000, for wheels of 50 to
 -- 400 kg and hulls of 1100 to 4400 kg. A stiffer wheel gets several springs side by side, each under the cap; they add
--- up, and they are plain Elastics, so a dupe works the same on a server without this tool.
+-- up, and they are plain Elastics, so a dupe works the same on a server without this tool. Its damping stops the same way
+-- at DAMPER_MAX: one spring asked for 20000 gave 10000, for loads of 300 and 760 kg.
 -- Each spring is an entity (one edict) but cheap to simulate: measured natively (selftest ss_springcost.lua) about
 -- 0.23 us per spring per physics step, awake. smarter_suspension_max_springs caps the springs per wheel (default 10:
 -- 500000 per wheel, about 17 t on 12 wheels at 3 Hz or 38 t at 2 Hz; a 12-wheel tank adds at most 108 edicts).
-local SPRING_MAX = 50000
+local SPRING_MAX, DAMPER_MAX = 50000, 10000
 SS.SpringMax = SPRING_MAX
 local maxSprings = CreateConVar and CreateConVar("smarter_suspension_max_springs", "10", { FCVAR_ARCHIVE, FCVAR_NOTIFY },
 	"Smarter Suspension: most springs side by side on one wheel (each phys_spring gives at most 50000 of stiffness)", 1, 50)
@@ -1073,18 +1087,20 @@ function SS.MaxSprings()
 	local n = maxSprings and maxSprings.GetInt and tonumber(maxSprings:GetInt())
 	return (n and n >= 1) and math.floor(n) or 10
 end
-function SS.SpringCount(k)
-	return math_min(SS.MaxSprings(), math_max(1, math.ceil((tonumber(k) or 0) / SPRING_MAX - 1e-9)))
+function SS.SpringCount(k, c) -- the springs side by side that deliver this much stiffness and damping
+	local need = math_max((tonumber(k) or 0) / SPRING_MAX, (tonumber(c) or 0) / DAMPER_MAX)
+	return math_min(SS.MaxSprings(), math_max(1, math.ceil(need - 1e-9)))
 end
 
 local function spring(plan, st, centerLocal, travelW)
 	local base, wheel = plan.base, st.wheel
-	local centerW = wheel:GetPhysicsObject():LocalToWorld(centerLocal)
+	local isW = wheel:GetPhysicsObject():LocalToWorld(centerLocal)
+	local centerW = st.springL and base:LocalToWorld(st.centerL) or isW -- a tailored one is made at the place it was tested at
 	local anchorL = st.springL or base:WorldToLocal(centerW + travelW * plan.springLength)
 	if st.springL then travelW = (base:LocalToWorld(anchorL) - centerW):GetNormalized() end -- a tailored spring may slant
 	-- Natural length = built length + preload: create it with the wheel pulled away from the
 	-- anchor by the preload, then put the wheel back where the player placed it.
-	local tmpPos = wheel:GetPos() - travelW * st.preload
+	local tmpPos = wheel:GetPos() + (centerW - isW) - travelW * st.preload
 	local n = st.springs or 1
 	return withPoses(wheel, tmpPos, wheel:GetAngles(), base, base:GetPos(), base:GetAngles(), function()
 		local made = {}
@@ -1171,19 +1187,19 @@ local function create(ply, plan, job)
 			alive()
 			local travelW = worldDir(base, plan.travelL):GetNormalized()
 			local centerLocal = wheelCenterLocal(wheel)
-			local centerW = wheel:GetPhysicsObject():LocalToWorld(centerLocal)
+			local centerW = st.arms and base:LocalToWorld(st.centerL) or wheel:GetPhysicsObject():LocalToWorld(centerLocal)
 			local kind = pc[2]
 			if kind == "spring" then
 				for _, c in ipairs(spring(plan, st, centerLocal, travelW) or {}) do keep(c) end
 			elseif kind == "up" then
-				keep(rope(base, wheel, centerLocal, centerW - travelW * R, st.upLimit, false))
+				keep(rope(base, wheel, centerLocal, centerW - travelW * R, st.upLimit, false, centerW))
 			elseif kind == "droop" then
-				keep(rope(base, wheel, centerLocal, centerW + travelW * R, st.droopLimit, false))
+				keep(rope(base, wheel, centerLocal, centerW + travelW * R, st.droopLimit, false, centerW))
 			else
 				local armW = worldDir(base, plan.armL):GetNormalized()
 				local rightW = worldDir(base, plan.right):GetNormalized()
 				keep(rope(base, wheel, centerLocal, st.arms and base:LocalToWorld(st.arms[kind == 1 and 1 or 2])
-					or centerW + (armW * side + rightW * kind) * (R / math.sqrt(2)), 0, true))
+					or centerW + (armW * side + rightW * kind) * (R / math.sqrt(2)), 0, true, centerW))
 			end
 		end
 	end
@@ -1694,50 +1710,45 @@ SS.OPTIMAL_RATIO = 2
 -- 20 the wrong way (reversing, or the front guessed wrong) 0.49 to 0.61. 10 keeps most of the gain at half the angle.
 SS.OPTIMAL_ANGLE = 10
 -- One suspension for one vehicle (tailor.lua): rope ends, spring ends, springs, damping, preload and wheel mass worked out
--- for this hull's weight, balance and wheels. Kept on the baseplate until the vehicle or one of these settings changes.
-SS.TailorKeys = { "firmness", "wheel_ratio", "frequency", "damping_ratio", "bias", "mode", "travel_angle", "auto_angle", "arm_length",
-	"spring_length", "override_constant", "override_damping", "override_preload", "flip_front", "swap_axes" }
-SS.TailorTries = 300 -- 900 found layouts under 1 deg/s better on three real hulls
+-- for this hull's weight, balance and wheels, for every lean that Firmness can ask for. Kept on the baseplate, dupes included
+-- (record.lua). The springs are worked out again whenever the vehicle or its ride height changes; when none of the layouts
+-- suits it any more, the plan falls back to ordinary springs and says why.
+SS.TailorTries = 300
+SS.TailorHand = { "frequency", "damping_ratio", "bias", "mode", "auto_angle", "arm_length", "spring_length",
+	"override_constant", "override_damping", "override_preload" } -- springs set by hand in the advanced menu
+SS.OwnKeys = { "tune_mass", "gen_wheels", "gen_length" } -- kept with it, put back in the menu when the vehicle is picked
+local OWN_MOD = "SmarterSuspensionOwn"
+local FREE = { "own", "asked" } -- who let the search set the wheels' weight: the tool made the wheels, or the player ticked the box
 local tailored = setmetatable({}, { __mode = "k" })
 
-function SS.TailorFor(base, list, centersL, mass, comL, cfg)
-	local fit = tailored[base]
-	if not fit or fit.count ~= #list or math_abs(mass - fit.mass) > 0.02 * fit.mass or (comL - fit.comL):Length() > 1.5
-		or num(cfg, "axles") == 0 then return nil end
-	for _, k in ipairs(SS.TailorKeys) do if math_abs(num(cfg, k) - fit.cfg[k]) > 1e-6 then return nil end end
-	local at, used = {}, {}
-	for i, w in ipairs(list) do -- by place, not by prop: the tool's own wheels do not exist yet when they are worked out
-		for j, t in ipairs(fit.stations) do
-			if not used[j] and (centersL[i] - t.centerL):Length() <= 1.5 then at[w], used[j] = t, true break end
-		end
-		if not at[w] then return nil end
-	end
-	return setmetatable({ at = at }, { __index = fit })
+-- Ordinary springs on the same test drive, at the player's Firmness: between the two nearest of the five that were driven.
+local function ordinaryAt(plain, firmness)
+	local x = math_max(0, math_min(100, firmness)) / 25
+	local i = math_min(3, math.floor(x))
+	local a, b, out = plain[i + 1], plain[i + 2], {}
+	for _, k in ipairs(SSRecord.PLAIN) do out[k] = a[k] + (b[k] - a[k]) * (x - i) end
+	return out
 end
-function SS.ForgetTailor(base) tailored[base] = nil end
+-- The two ride dials choose among the layouts. It may lean as much as Firmness asks, or as ordinary springs do there if they cannot be
+-- that flat: so it is not rougher than they are at the same Firmness. Firmer never leans more, even where the ordinary springs would.
+local function pickFor(choices, cfg, plain)
+	local F, most = num(cfg, "firmness"), math.huge
+	local function allow(f) most = math_min(most, math_max(SSMotion.targetLean(f), plain and ordinaryAt(plain, f).lean or 0)) end
+	for f = 0, F, 25 do allow(f) end
+	allow(F)
+	return SSTailor.pick(choices, most, num(cfg, "ride_reverse") / 100)
+end
 
--- cfg: the settings the build will use. pause() spreads the work over ticks. Returns the figures, or nil and why not.
--- opts (optional): exclude and frame as in SS.Plan, tries, own = the tool makes these wheels (it sets their mass),
--- trial = only the figures, keep nothing.
-function SS.Tailor(base, wheels, cfg, pause, opts)
-	opts = opts or {}
-	tailored[base] = nil
-	local plan, err = SS.Plan(base, wheels, cfg, { plain = true, exclude = opts.exclude, frame = opts.frame })
-	if not plan then return nil, err end
-	if plan.axles == 0 then return nil, "Car wheels keep ordinary springs: your own steering holds them." end
-	if plan.lifted then return nil, "Ordinary springs suit this vehicle: some wheels sit clear of the ground." end
-	if plan.unsupported then return nil, "Ordinary springs suit this vehicle: its weight is outside the wheels." end
-	if plan.gravity ~= 600 then return nil, "Ordinary springs suit this map: its gravity is not the usual one." end
+-- The vehicle as the simulator sees it. own: the wheels' weight is free. offset: how much higher than built the hull should ride.
+local function inputsOf(base, plan, own, offset)
 	local n = #plan.stations
-	local H = { mass = plan.mass, Iroll = 0, wheels = {}, axles = 0 }
-	if opts.own or num(cfg, "tune_mass") ~= 0 then -- else the wheels keep the weight they have
-		H.mwlo, H.mwhi = math_max(3, plan.mass * 0.16 / n), math_max(6, plan.mass * 0.8 / n)
-	end
+	local H = { mass = plan.mass, wheels = {}, axles = 0, kmax = SS.SpringMax * SS.MaxSprings(), tick = engine.TickInterval() }
+	if own then H.mwlo, H.mwhi = math_max(3, plan.mass * 0.16 / n), math_max(6, plan.mass * 0.8 / n) end
 	H.Ir, H.Ip = math_max(plan.inertia[2], 1), math_max(plan.inertia[3], 1)
 	local order = {}
 	for i, st in ipairs(plan.stations) do
 		local d = st.centerL - plan.comL
-		H.wheels[i] = { x = d:Dot(plan.forward), y = d:Dot(plan.right), z = d:Dot(plan.up), r = math.floor(st.radius * 2 + 0.5) / 2, m = st.wheelMass, Q = st.load }
+		H.wheels[i] = { x = d:Dot(plan.forward), y = d:Dot(plan.right), z = d:Dot(plan.up) - offset, r = math.floor(st.radius * 2 + 0.5) / 2, m = st.wheelMass, Q = st.load }
 		order[i] = H.wheels[i]
 	end
 	table.sort(order, function(a, b) return a.x < b.x end)
@@ -1756,61 +1767,228 @@ function SS.Tailor(base, wheels, cfg, pause, opts)
 	H.box = b
 	local extra, now = #(plan.links or {}) + #plan.touching, 0
 	for _, st in ipairs(plan.stations) do now = now + 3 + st.springs end
-	local ordinary = SSTailor.straight(H, 1, 1) -- the springs it gets otherwise
-	for i, w in ipairs(H.wheels) do ordinary[w.ax].f, ordinary[w.ax].z = plan.stations[i].frequency, plan.stations[i].zeta end
-	local P, fig, plain = SSTailor.search(H, { lean = 4, ordinary = ordinary, forward = num(cfg, "tune_forward") ~= 0 or nil, extra = extra, now = now + extra }, opts.tries or SS.TailorTries, pause)
-	if not P or plain and fig.rate > plain.rate * 0.95 then
-		return nil, "Ordinary springs suit this vehicle: nothing the tool tried was steadier.", fig
-	end
-	if not IsValid(base) then return nil, "The baseplate was removed." end
-	if opts.trial then return fig end
-	local fit = { count = n, mass = plan.mass, comL = plan.comL, cfg = {}, stations = {}, wheelMass = P.mw, figures = fig }
-	local eff = SS.Effective(cfg)
-	for _, k in ipairs(SS.TailorKeys) do fit.cfg[k] = num(eff, k) end
-	local function at(p) return plan.comL + plan.forward * p[1] + plan.right * p[2] + plan.up * p[3] end
-	for i, w in ipairs(fig.vehicle.wheels) do
-		local st, e = plan.stations[i], w.e[1]
-		local p = P[w.ax]
-		fit.stations[i] = { centerL = st.centerL, arms = { at(w.a[1]), at(w.a[2]) }, springL = at(e.a), constant = e.k, damping = e.c,
-			preload = e.p, load = w.Q, frequency = p.f, zeta = w.cw / (2 * math.sqrt(w.kw * math_max(w.Q / plan.gravity, 1e-3))) }
-	end
-	fig.vehicle, fig.plain = nil, plain and plain.rate
-	tailored[base] = fit
-	return fig
+	return H, extra, now + extra
+end
+local function refusal(plan) -- vehicles that keep ordinary springs
+	if plan.axles == 0 then return "Car wheels keep ordinary springs: your own steering holds them." end
+	if plan.lifted then return "Ordinary springs suit this vehicle: some wheels sit clear of the ground." end
+	if plan.unsupported then return "Ordinary springs suit this vehicle: its weight is outside the wheels." end
+	if plan.gravity ~= 600 then return "Ordinary springs suit this map: its gravity is not the usual one." end
 end
 
--- The same for wheels the tool makes, where it also chooses how many and how far apart: a short search on each choice, then
--- the full one on the best. At most 5 a side: with the baseplate that is 11 physical props. Returns the figures and the
--- settings that make those wheels, or nil and why not.
-SS.TailorTrial = 50
-function SS.TailorGenerated(base, cfg, pause)
-	local best, bestSet, why
-	local function try(set, tries, trial)
-		local c = {}
-		for k, v in pairs(cfg) do c[k] = v end
-		for k, v in pairs(set) do c[k] = v end
-		local gen, err = SS.Generate(base, c)
-		if not gen then return nil, err end
-		local fig, no = SS.Tailor(base, gen.wheels, heldAsPlaced(c), pause, { exclude = gen.oldSet, frame = gen.frame, own = true, tries = tries, trial = trial })
-		return fig, no, gen
+-- what each wheel gets from layout c, worked out once
+local function madeOf(fit, c)
+	if fit.ready[c] then return fit.ready[c] end
+	local origin, fwd, up, rgt = fit.comL, fit.frame[1], fit.frame[2], fit.frame[3]
+	local function at(p) return origin + fwd * p[1] + rgt * p[2] + up * p[3] end
+	local out = {}
+	for i, w in ipairs(c.vehicle.wheels) do
+		local e, g = w.e[1], w.g
+		out[i] = { path = fwd * (g[7] / g[10]) + rgt * (g[8] / g[10]) + up * (g[9] / g[10]), centerL = fit.stations[i].centerL - up * fit.offset,
+			wheelMass = fit.own and w.m or nil, arms = { at(w.a[1]), at(w.a[2]) }, springL = at(e.a), constant = e.k, damping = e.c, preload = e.p, load = w.Q,
+			frequency = c.P[w.ax].f, zeta = w.cw / (2 * math.sqrt(w.kw * math_max(w.Q / fit.gravity, 1e-3))) }
 	end
-	for n = 3, 5 do
-		for _, reach in ipairs({ 0, 0.9 }) do -- 0: the length the layout picks; else the wheelbase as a share of the hull
-			local set = { gen_wheels = n, gen_length = 0 }
-			if reach > 0 then
-				local gen = SS.Generate(base, cfg)
-				if gen then set.gen_length = math.floor(reach * (gen.box.x1 - gen.box.x0) / SSLayout.trackSpan(n) + 0.5) end
-			end
-			local fig, no = try(set, SS.TailorTrial, true)
-			if fig and (not best or fig.rate < best.rate) then best, bestSet = fig, set end
-			why = no or why
-			if not IsValid(base) then return nil, "The baseplate was removed." end
+	fit.ready[c] = out
+	return out
+end
+
+local function weighed(P, H) -- a layout with its wheels at a weight this vehicle allows
+	local out = { mw = P.mw and H.mwlo and math_max(H.mwlo, math_min(H.mwhi, P.mw)) or nil }
+	for ax, p in ipairs(P) do out[ax] = p end
+	return out
+end
+
+-- The same layouts on the vehicle as it is now: every spring worked out again from its weight, balance, wheels and ride height, and
+-- only the layouts that still keep the search's own limits.
+local function refit(base, old, list, stations, cfg, opts, own, offset)
+	local at = {}
+	for i, w in ipairs(list) do at[w] = stations[i].centerL end
+	local plan, err = SS.Plan(base, list, cfg, { plain = true, at = at, frame = old.frame, exclude = opts and opts.exclude })
+	if not plan then return nil, err end
+	local no = refusal(plan)
+	if no then return nil, no end
+	local H, extra, now = inputsOf(base, plan, own, offset)
+	if H.axles ~= old.axles then return nil, "Optimized suspension not used: the wheels stand in other rows now. Press Optimize again." end
+	local choices = {}
+	for _, c in ipairs(old.layouts) do
+		local P = weighed(c.P, H)
+		local v = SSTailor.build(H, P)
+		local step, count, _ = 1e9, 0, nil
+		if v then step, _, _, _, count = SSTailor.checks(H, v) end
+		if step <= SSTailor.TICK_LIMIT and count + extra <= math_max(SSTailor.MAX_CONSTRAINTS, now) then
+			local e = { P = P, vehicle = v, constraints = count }
+			for _, k in ipairs(SSRecord.FIGURES) do e[k] = c[k] end
+			local side, fore = SSTailor.Ride.lean(v, SSMotion.HARD, { react = 0 })
+			e.lean, e.leanSide, e.leanFore, e.step = math_max(side, fore), side, fore, step
+			if e.lean <= SSTailor.MAX_LEAN then choices[#choices + 1] = e end
 		end
 	end
-	if not best then return nil, why end
-	local fig, no = try(bestSet, SS.TailorTries)
-	if not fig then return nil, no end
-	return fig, bestSet
+	if #choices == 0 then return nil, "Optimized suspension not used: it no longer suits this vehicle. Press Optimize again." end
+	local fit = { free = old.free, own = own, frame = old.frame, count = #list, axles = old.axles, mass = plan.mass, comL = plan.comL, gravity = plan.gravity,
+		cfg = old.cfg, extras = old.extras, stations = {}, layouts = old.layouts, choices = choices, plain = old.plain, offset = offset, kmax = H.kmax, ready = {} }
+	for i, st in ipairs(plan.stations) do fit.stations[i] = { centerL = st.centerL, radius = st.radius, wheelMass = st.wheelMass } end
+	return fit
+end
+
+-- the record a dupe or save brought along, checked and unpacked once
+local function restore(base)
+	local data = base.EntityMods and base.EntityMods[OWN_MOD]
+	if not data then return nil end
+	local rec = type(data) == "table" and SSRecord.unpack(data.s, SSTailor.KEYS, SSTailor.LEAST, SSTailor.MOST, Vector)
+	if not rec or #rec.settings ~= #SS.TailorHand + #SS.OwnKeys then duplicator.ClearEntityModifier(base, OWN_MOD) return nil end
+	local fit = { free = FREE[rec.free], frame = rec.frame, count = #rec.stations, axles = rec.axles, mass = -1, comL = rec.comL, -- mass -1: work the springs out first
+		cfg = {}, extras = {}, stations = rec.stations, layouts = rec.choices, plain = rec.plain, offset = 0, ready = {} }
+	for i, k in ipairs(SS.TailorHand) do fit.cfg[k] = rec.settings[i] end
+	for i, k in ipairs(SS.OwnKeys) do fit.extras[k] = rec.settings[#SS.TailorHand + i] end
+	tailored[base] = fit
+	return fit
+end
+local function store(base, fit)
+	if not (duplicator and duplicator.StoreEntityModifier) then return end
+	local s = {}
+	for i, k in ipairs(SS.TailorHand) do s[i] = fit.cfg[k] end
+	for _, k in ipairs(SS.OwnKeys) do s[#s + 1] = fit.extras[k] or 0 end
+	duplicator.StoreEntityModifier(base, OWN_MOD, { s = SSRecord.pack({ free = fit.free == "own" and 1 or fit.free and 2 or 0, settings = s, frame = fit.frame,
+		mass = fit.mass, comL = fit.comL, plain = fit.plain, axles = fit.axles, stations = fit.stations, choices = fit.layouts }, SSTailor.KEYS) })
+end
+if duplicator and duplicator.RegisterEntityModifier then
+	duplicator.RegisterEntityModifier(OWN_MOD, function(_, ent, data) -- only keep it here, if it is small and of the right kind; restore() checks the rest
+		local ok = type(data) == "table" and type(data.s) == "string" and #data.s <= SSRecord.BYTES
+		duplicator.ClearEntityModifier(ent, OWN_MOD)
+		if ok then duplicator.StoreEntityModifier(ent, OWN_MOD, { s = data.s }) end
+	end)
+end
+
+-- what the menu needs to show this baseplate's own suspension again (wheel count and so on); nil without one
+function SS.SettingsOf(base)
+	local fit = tailored[base] or restore(base)
+	return fit and fit.extras or nil, fit and fit.free == "own"
+end
+
+local function sprung(w, base) -- it has a suspension, so it may hang or stand away from where the player put it
+	for _, con in pairs(w.Constraints or {}) do
+		if IsValid(con) and con.Type == "Elastic" and (con.Ent1 == base or con.Ent2 == base) then return true end
+	end
+	return false
+end
+
+-- The baseplate's own suspension on the vehicle as it stands: what each wheel gets; or nil and, when it has one that cannot be used, why.
+-- fwd: the way the plan takes to be forward. opts: as in SS.Plan (a frame there means wheels the tool is about to make).
+function SS.TailorFor(base, list, centersL, mass, comL, cfg, radii, masses, fwd, opts)
+	local fit = tailored[base] or restore(base)
+	if not fit or num(cfg, "use_optimized") == 0 then return nil end
+	if num(cfg, "axles") == 0 then return nil, "Optimized suspension not used: car wheels are held by your own steering." end
+	for _, k in ipairs(SS.TailorHand) do if math_abs(num(cfg, k) - fit.cfg[k]) > 1e-6 then
+		return nil, "Optimized suspension not used: a spring setting is open in the advanced menu. Close that setting to use it." end end
+	if fit.count ~= #list then return nil, "Optimized suspension not used: other wheels are picked. Pick the same ones, or press Optimize again." end
+	if fwd:Dot(fit.frame[1]) < 0.9 then return nil, "Optimized suspension not used: the front direction has changed. Press Optimize again." end
+	local offset = num(cfg, "ride_offset")
+	-- the wheels keep a weight the player sets, or does not let the tool change
+	local own = fit.free ~= nil and num(cfg, "wheel_ratio") == 0 and (fit.free == "own" or num(cfg, "tune_mass") ~= 0)
+	local same = math_abs(mass - fit.mass) <= 0.02 * fit.mass and (comL - fit.comL):Length() <= 1.5 and offset == fit.offset and own == fit.own
+		and fit.kmax == SS.SpringMax * SS.MaxSprings()
+	local stations, used, up = {}, {}, fit.frame[2]
+	for i, w in ipairs(list) do -- by place, not by prop: the tool's own wheels do not exist yet when they are worked out
+		local near, off, rise
+		for j, t in ipairs(fit.stations) do
+			local d = centersL[i] - t.centerL
+			local r = math_abs(d:Dot(up))
+			local side = math.sqrt(math_max(0, d:Dot(d) - r * r))
+			if not used[j] and side <= t.radius and r <= 2 * t.radius + 40 and (not off or side < off) then near, off, rise = j, side, r end
+		end
+		if not near then return nil, "Optimized suspension not used: the wheels have moved. Press Optimize again." end
+		used[near] = true
+		local t = fit.stations[near]
+		local moved = off > 1.5 + rise
+		if opts and opts.frame or not sprung(w, base) then moved = (centersL[i] - t.centerL):Length() > 0.05 end -- it stands where it should be
+		if moved or math_abs(radii[i] - t.radius) > 0.05 * t.radius or not own and math_abs(masses[i] - t.wheelMass) > 0.02 * t.wheelMass then same = false end
+		stations[i] = { centerL = moved and centersL[i] or t.centerL, of = near }
+	end
+	local order = {}
+	if same then
+		for i, s in ipairs(stations) do order[i] = s.of end
+	else
+		local new, why = refit(base, fit, list, stations, cfg, opts, own, offset)
+		if not new then return nil, why end
+		tailored[base], fit = new, new
+		for i in ipairs(list) do order[i] = i end
+	end
+	local pick, at = pickFor(fit.choices, cfg, fit.plain), {}
+	local mine = madeOf(fit, pick)
+	for i, w in ipairs(list) do at[w] = mine[order[i]] end
+	return { at = at, setsMass = own or nil, figures = pick, plain = ordinaryAt(fit.plain, num(cfg, "firmness")) }
+end
+function SS.ForgetTailor(base)
+	tailored[base] = nil
+	if duplicator and duplicator.ClearEntityModifier then duplicator.ClearEntityModifier(base, OWN_MOD) end
+end
+
+-- Works out the suspension. cfg: the settings the build will use. pause(share, best, ordinary) spreads the work over ticks and may
+-- return true to stop looking and take the best so far (its figures and those of ordinary springs come along; without arguments it is
+-- only a chance to rest). Returns the figures and those of ordinary springs at the same Firmness, or nil and why not.
+-- opts (optional): exclude and frame as in SS.Plan, tries, own = the tool makes these wheels (it sets their mass).
+local function keep(base, fit) tailored[base] = fit store(base, fit) end
+function SS.Tailor(base, wheels, cfg, pause, opts)
+	opts = opts or {}
+	local plan, err = SS.Plan(base, wheels, cfg, { plain = true, exclude = opts.exclude, frame = opts.frame })
+	if not plan then return nil, err end
+	local no = refusal(plan)
+	if no then return nil, no end
+	local free = opts.own and "own" or num(cfg, "tune_mass") ~= 0 and "asked" or nil
+	local own = free ~= nil and num(cfg, "wheel_ratio") == 0
+	local H, extra, now = inputsOf(base, plan, own, 0)
+	local ordinary = {} -- the springs it gets otherwise, from Firmness 0 to 100
+	for k = 1, 5 do
+		local c = {}
+		for key, v in pairs(cfg) do c[key] = v end
+		c.firmness = (k - 1) * 25
+		local p = SS.Plan(base, wheels, c, { plain = true, exclude = opts.exclude, frame = opts.frame }) or plan
+		ordinary[k] = SSTailor.straight(H, 1, 1)
+		for i, w in ipairs(H.wheels) do ordinary[k][w.ax].f, ordinary[k][w.ax].z = p.stations[i].frequency, p.stations[i].zeta end
+		if pause then pause() end
+	end
+	-- what it has already, at each Firmness: pressing Optimize again goes on from there and never ends up rougher
+	local old, from = tailored[base] or restore(base), {}
+	for k = 1, old and old.axles == H.axles and 5 or 0 do
+		from[k] = weighed(pickFor(old.layouts, { firmness = (k - 1) * 25, ride_reverse = cfg.ride_reverse }, old.plain).P, H)
+	end
+	local use = { ordinary = ordinary, extra = extra, now = now, from = from }
+	local choices, plain = SSTailor.search(H, use, opts.tries or SS.TailorTries, pause and function(share, found)
+		if not share then return pause() end
+		return pause(share, #found > 0 and pickFor(found, cfg) or nil, use.usual)
+	end)
+	if not IsValid(base) then return nil, "The baseplate was removed." end
+	for _, list in ipairs(choices and { choices, plain } or {}) do for _, m in ipairs(list) do SSRecord.round(m) end end
+	-- worth keeping when, somewhere on the Firmness dial, it is calmer than ordinary springs that lean as much
+	local both, gain = num(cfg, "ride_reverse") / 100, 0
+	for i, p in ipairs(choices and plain or {}) do
+		local c = SSTailor.pick(choices, math_max(p.lean, SSMotion.targetLean((i - 1) * 25)), both)
+		gain = math_max(gain, 1 - SSTailor.rough(c, both) / SSTailor.rough(p, both))
+	end
+	if gain < 0.05 then return nil, "Ordinary springs suit this vehicle: nothing the tool tried was steadier." end
+	local fig, other = pickFor(choices, cfg, plain), ordinaryAt(plain, num(cfg, "firmness"))
+	local fit = { free = free, own = own, frame = { plan.forward, plan.up, plan.right }, count = #plan.stations, axles = H.axles, mass = plan.mass, comL = plan.comL, gravity = plan.gravity,
+		cfg = {}, extras = {}, stations = {}, layouts = choices, choices = choices, plain = plain, offset = 0, kmax = H.kmax, ready = {} }
+	local eff = SS.Effective(cfg)
+	for _, k in ipairs(SS.TailorHand) do fit.cfg[k] = num(eff, k) end
+	for _, k in ipairs(SS.OwnKeys) do fit.extras[k] = tonumber(cfg[k]) or 0 end
+	for i, st in ipairs(plan.stations) do fit.stations[i] = { centerL = st.centerL, radius = st.radius, wheelMass = st.wheelMass } end
+	keep(base, fit)
+	return fig, other
+end
+
+-- The same for wheels the tool makes, whose weight the search sets too. Wheels and Track length stay as the player set them; on automatic
+-- it takes five a side (11 props with the baseplate), because on four plates from 500 to 3000 kg four a side that turn as easily were
+-- rougher. Returns the figures and the settings that make those wheels, or nil and why not.
+function SS.TailorGenerated(base, cfg, pause)
+	local c = {}
+	for k, v in pairs(cfg) do c[k] = v end
+	if (tonumber(c.gen_wheels) or 0) < 1 and (tonumber(c.gen_diameter) or 0) <= 0 then c.gen_wheels = 5 end -- wheels of a set size: as many as fit
+	local gen, err = SS.Generate(base, c)
+	if not gen then return nil, err end
+	c.gen_wheels = gen.lay.n
+	local fig, other = SS.Tailor(base, gen.wheels, heldAsPlaced(c), pause, { exclude = gen.oldSet, frame = gen.frame, own = true })
+	return fig, other, { gen_wheels = gen.lay.n }
 end
 
 function SS.Optimize(base, wheels, cfg, pause)
@@ -1833,8 +2011,7 @@ function SS.Optimize(base, wheels, cfg, pause)
 		if wheels then plan, err = SS.Plan(base, wheels, try) else plan, err = SS.PlanGenerated(base, try) end
 		if not plan then return nil, err end
 		local score, mt, gun = SSMotion.score(plan.vehicle)
-		-- outside 1:1 to 5:1 the wheels shove the hull or chatter, which the model's massless wheels do not show
-		if plan.ratio < 1 or plan.ratio > 5 then score = score + 1 end
+		if plan.ratio < 1 then score = score + 1 end -- heavy wheels shove the hull, which the model's massless wheels do not show
 		seen[key] = { firmness = firmness, ratio = ratio, score = score, metrics = mt, gun = gun, plan = plan }
 		return seen[key]
 	end

@@ -12,7 +12,7 @@ TOOL.Information = {
 }
 
 TOOL.ClientConVar = {
-	advanced = "0", firmness = "50", axles = "1", wheel_ratio = "0", tune_mass = "0", tune_forward = "0",
+	advanced = "0", firmness = "50", axles = "1", wheel_ratio = "0", tune_mass = "0", use_optimized = "1", ride_reverse = "50",
 	frequency = "3", damping_ratio = "0.45", equal_stiffness = "0", bias = "0", rdamping = "1",
 	travel_angle = "0", auto_angle = "0", bump_height = "12", ride_offset = "0",
 	arm_length = "1000", spring_length = "100", radius = "0", flip_front = "0", swap_axes = "0", nocollide = "1",
@@ -26,7 +26,7 @@ TOOL.ClientConVar = {
 
 local MODE = "smarter_suspension"
 local SETTINGS = {
-	"advanced", "firmness", "axles", "wheel_ratio", "tune_mass", "tune_forward", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
+	"advanced", "firmness", "axles", "wheel_ratio", "tune_mass", "use_optimized", "ride_reverse", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
 	"ride_offset", "arm_length", "spring_length", "radius", "flip_front", "swap_axes", "nocollide", "up_limit",
 	"cap_com", "droop_limit", "override_constant", "override_damping", "override_preload",
 	"gen_length", "gen_wheels", "gen_diameter", "gen_height", "gen_gap", "gen_row",
@@ -47,6 +47,7 @@ local writeView
 if SERVER then
 	util.AddNetworkString("SmarterSuspension_View")
 	util.AddNetworkString("SmarterSuspension_Notify")
+	util.AddNetworkString("SmarterSuspension_Search")
 
 	-- Server owners: who may use the tool. An admin mod that speaks CAMI (ULX, SAM, sAdmin, ...) decides through the
 	-- "Smarter Suspension" privilege; without one, this setting does.
@@ -176,7 +177,8 @@ if SERVER then
 			or function(...) return SmarterSuspension.Build(ply, self.SSBase, wheels, ...) end
 		local plan, result = build(self:SSSettings(), function(p)
 			if not IsValid(ply) then return end
-			notify(ply, ("Suspension built: %d wheels, %d constraints (%d old wheel links replaced)%s.")
+			notify(ply, (p.tailored and "Optimized suspension built: %d wheels, %d constraints (%d old wheel links replaced)%s."
+				or "Suspension built: %d wheels, %d constraints (%d old wheel links replaced)%s.")
 				:format(#p.stations, p.created, p.removed, p.ticks > 2 and (", spread over %d ticks to spare the server"):format(p.ticks) or ""), N_BUILT)
 			if frozen(self.SSBase) or anyFrozen(p.stations) then
 				notify(ply, "Unfreeze it: hold the physgun, look at the hull and press R. Grabbing it frees only the part you grab.", N_HINT)
@@ -185,7 +187,7 @@ if SERVER then
 				notify(ply, "Wheels linked: each side spins with its hub wheel (the middle one, or the rearmost when the side "
 					.. "has an even count). Drive the hub wheels.", N_HINT)
 			end
-			if p.wheelRatio > 0 and p.stations[1] then
+			if p.wheelRatio > 0 and p.stations[1] and not p.setWheelMass then
 				notify(ply, ("Wheel masses set to %.0f kg each (hull to wheel %g:1). Undo puts the old masses back.")
 					:format(p.stations[1].wheelMass, p.wheelRatio), N_HINT)
 			end
@@ -201,17 +203,32 @@ if SERVER then
 		return true
 	end
 
-	-- Finds the best settings for the picked vehicle and puts them in the player's menu; the preview then shows them and
-	-- Build uses them. One try per tick, so a big contraption never stalls the server.
+	-- Optimize works out this vehicle's own suspension (sv_core.lua SS.Tailor), or the best ordinary springs when it needs none. It
+	-- takes minutes, in small slices: every search on the server together gets SEARCH_TIME of a 15 ms tick. One search a player, also
+	-- when they get a new tool gun; a second press takes the best so far.
+	local SEARCH_TIME = 0.004
+	local searches, running = {}, 0
+	local function tellSearch(ply, share, best, usual) -- to the owner's screen; share below 0: it is over
+		net.Start("SmarterSuspension_Search")
+		net.WriteFloat(share)
+		net.WriteFloat(best or 0)
+		net.WriteFloat(usual or 0)
+		net.Send(ply)
+	end
+
 	function TOOL:SSOptimize()
 		local ply = self:GetOwner()
 		if refuse(ply) or throttled(ply) then return false end
+		if searches[ply] then
+			searches[ply].stop = true
+			notify(ply, "Taking the best suspension found so far. One moment.", N_HINT)
+			return true
+		end
 		local base = self.SSBase
 		if not IsValid(base) then
 			notify(ply, "Right click the baseplate first, then optimize.", N_HINT)
 			return false
 		end
-		if self.SSTuning then return false end
 		local wheels = self:SSWheels()
 		if #wheels == 0 and not self.SSGen then
 			-- only the baseplate: its own wheels if it has some already, else the ones the tool would make
@@ -240,35 +257,50 @@ if SERVER then
 		local list = {}
 		for i, w in ipairs(wheels) do list[i] = w end
 		local cfg = self:SSSettings()
+		local job = { share = 0 }
+		local function rest(share, best, usual)
+			if share then job.share, job.best, job.usual = share, best and best.rate, usual and usual.rate end
+			if SysTime() - job.began > SEARCH_TIME / running then coroutine.yield() end
+			return job.stop
+		end
 		local co = coroutine.create(function()
-			local res, err = SmarterSuspension.Optimize(base, #list > 0 and list or nil, cfg, coroutine.yield)
-			if not res then return res, err end
-			-- then this vehicle's own suspension, on the settings that will be sent back below
+			-- this vehicle's own suspension, with every spring setting on automatic; the front direction is a fact about the vehicle
+			local set = { manual = "", use_optimized = 1 }
+			if (tonumber(cfg.advanced) or 0) ~= 0 and (" " .. tostring(cfg.manual or "") .. " "):find(" direction ", 1, true) then set.manual = "direction" end
+			if #list == 0 or (tonumber(cfg.tune_mass) or 0) ~= 0 then set.wheel_ratio = 0 end -- the search weighs the wheels
 			local use = {}
 			for k, v in pairs(cfg) do use[k] = v end
-			for k, v in pairs(res.set) do use[k] = v end
-			notify(ply, "Working out a suspension for this vehicle alone. It takes a few minutes; you can keep playing.", N_HINT)
-			local function rest() if SysTime() - self.SSStep > 0.004 then coroutine.yield() end end -- 4 ms of a 15 ms tick
-			if #list > 0 then
-				res.own, res.why = SmarterSuspension.Tailor(base, list, use, rest)
-			else
-				local own, set = SmarterSuspension.TailorGenerated(base, use, rest)
-				if own then
-					res.own = own
-					for k, v in pairs(set) do res.set[k] = v end
-				else
-					res.why = set
-				end
+			for k, v in pairs(set) do use[k] = v end
+			local fig, other, made
+			if #list > 0 then fig, other = SmarterSuspension.Tailor(base, list, use, rest)
+			else fig, other, made = SmarterSuspension.TailorGenerated(base, use, rest) end
+			if fig then
+				for k, v in pairs(made or {}) do set[k] = v end
+				return { own = fig, other = other, set = set }
 			end
-			return res
+			local res, err = SmarterSuspension.Optimize(base, #list > 0 and list or nil, cfg, coroutine.yield) -- the best ordinary springs
+			if res then res.why = other end
+			return res, err
 		end)
-		self.SSTuning = true
+		searches[ply], running, self.SSKept = job, running + 1, nil
+		notify(ply, "Test driving suspensions for this vehicle alone. You can keep playing; press Optimize again to take the best one so far.", N_HINT)
+		local function finish()
+			searches[ply], running = nil, running - 1
+			if IsValid(ply) then tellSearch(ply, -1) end
+		end
 		local function step()
-			if not IsValid(ply) then self.SSTuning = nil return end
-			self.SSStep = SysTime()
+			if not IsValid(ply) then return finish() end
+			job.began = SysTime()
 			local okRun, res, err = coroutine.resume(co)
-			if okRun and coroutine.status(co) ~= "dead" then timer.Simple(0, step) return end
-			self.SSTuning = nil
+			if okRun and coroutine.status(co) ~= "dead" then
+				if CurTime() >= (job.tell or 0) then
+					job.tell = CurTime() + 0.3
+					tellSearch(ply, job.share, job.best, job.usual)
+				end
+				timer.Simple(0, step)
+				return
+			end
+			finish()
 			if not okRun then ErrorNoHalt("Smarter Suspension: " .. tostring(res) .. "\n") end
 			if not okRun or not res then
 				notify(ply, okRun and err or "Could not optimize this vehicle.", N_ERROR)
@@ -277,12 +309,17 @@ if SERVER then
 			for k, v in pairs(res.set) do ply:ConCommand("smarter_suspension_" .. k .. ' "' .. v .. '"') end
 			self.SSForce = true
 			if res.own then
-				local o = res.own
-				notify(ply, o.plain and ("This vehicle has its own suspension now: the tool's test drive shakes it %.0f%% less than ordinary springs. Build to use it."):format((1 - o.rate / o.plain) * 100)
-					or "This vehicle has its own suspension now. Build to use it.", N_GENERIC)
-				notify(ply, "It rides best toward the yellow arrow. If that is the back, flip Front direction in the advanced menu and optimize again.", N_HINT)
+				local o, p = res.own, res.other
+				local calmer = 100 * (1 - o.rate / p.rate)
+				notify(ply, calmer >= 3 and ("Optimized: rough ground shakes it %.0f%% less than ordinary springs, and it leans %.1f deg in hard turns. Build to use it."):format(calmer, o.lean)
+					or ("Optimized: at this Firmness it shakes about as much as ordinary springs and leans %.1f deg in hard turns (they lean %.1f). Lower Firmness for a calmer ride. Build to use it."):format(o.lean, p.lean), N_GENERIC)
+				if o.back > p.back then
+					notify(ply, "It rides best toward the yellow arrow. For reverse, move Steady in reverse to the right. If the arrow points at the back, flip Front direction in the advanced menu and optimize again.", N_HINT)
+				end
 				return
-			elseif res.why then
+			end
+			if res.why then
+				if res.plan then self.SSKept = { base, #list, res.plan.mass } end
 				notify(ply, res.why, N_HINT)
 			end
 			notify(ply, ("Optimized for a steady gun: Firmness %d, Travel angle %d, leans %.1f deg in hard turns. Build to use it.")
@@ -363,6 +400,10 @@ if SERVER then
 			for _, k in ipairs(GEN_NUMS) do wNum(v.gen[k]) end
 			net.WriteString(v.gen.model or "")
 		end
+		net.WriteBool(v.feel ~= nil) -- the vehicle's own suspension: how the one these dials pick rides
+		if v.feel then for i = 1, 6 do wNum(v.feel[i]) end end
+		net.WriteBool(v.kept or false) -- Optimize found ordinary springs best here
+		net.WriteBool(v.weighs or false) -- Build sets the wheel weight Optimize chose
 		net.WriteUInt(#v.stations, 16)
 		for _, st in ipairs(v.stations) do
 			net.WriteUInt(st.e, 16)
@@ -404,6 +445,11 @@ if SERVER then
 		view.armLength, view.armSide = plan.armLength, plan.angle >= 0 and -1 or 1
 		view.warnings, view.notes = plan.warnings, plan.notes
 		view.axles, view.links = plan.axles, plan.links
+		local own = plan.tailored
+		view.feel = own and { round(own.rate, 1), round(own.back, 1), round(own.lean, 1), round(own.leanSide, 1), round(own.leanFore, 1), round(plan.ordinary.rate, 1) } or nil
+		local k = self.SSKept
+		view.kept = not own and k and k[1] == self.SSBase and k[2] == #wheels and math.abs(k[3] - plan.mass) <= 0.02 * k[3] or false
+		view.weighs = plan.setWheelMass or false
 		view.stations = {}
 		for i, st in ipairs(plan.stations) do
 			view.stations[i] = {
@@ -481,6 +527,10 @@ if SERVER then
 		end
 		self.SSBase, self.SSFound, self.SSPicked = ent, self.SSFound and #wheels > 0, CurTime()
 		self.SSForce = true
+		local back, made = SmarterSuspension.SettingsOf(ent) -- it was optimized: its wheel count and weight choice go back in the menu
+		for k, v in pairs(back or {}) do
+			if k == "tune_mass" or made then ply:ConCommand("smarter_suspension_" .. k .. ' "' .. v .. '"') end
+		end
 		-- Shift: the tool makes this baseplate's wheels (generated). Plain: it finds the player's own, unless picked by hand
 		self.SSGen = shift or (#wheels == 0 and #SmarterSuspension.GeneratedWheels(ent) > 0)
 		if self.SSGen then
@@ -565,6 +615,8 @@ if CLIENT then
 			for _, k in ipairs(GEN_NUMS) do v.gen[k] = rNum() end
 			v.gen.model = net.ReadString()
 		end
+		if net.ReadBool() then v.feel = { rNum(), rNum(), rNum(), rNum(), rNum(), rNum() } end
+		v.kept, v.weighs = net.ReadBool(), net.ReadBool()
 		v.stations = {}
 		for i = 1, net.ReadUInt(16) do
 			local st = { e = net.ReadUInt(16), cL = rVec() }
@@ -578,6 +630,10 @@ if CLIENT then
 	net.Receive("SmarterSuspension_View", function()
 		view = readView()
 		if fx() then fx().SetView(view) end
+	end)
+	net.Receive("SmarterSuspension_Search", function()
+		local s = { share = net.ReadFloat(), best = net.ReadFloat(), usual = net.ReadFloat(), at = RealTime() }
+		if fx() then fx().search = s.share >= 0 and s or nil end
 	end)
 	net.Receive("SmarterSuspension_Notify", function()
 		local text, kind = net.ReadString(), net.ReadUInt(3)
@@ -623,6 +679,9 @@ if CLIENT then
 	-- Generated wheels: 0 means automatic, and the slider says what the tool chose (the server's plan of the hull you
 	-- picked) or, with nothing picked yet, how it will choose.
 	local function gen() local v = fx() and fx().view return v and v.gen end
+	-- how the suspension worked out for this vehicle rides at the dials' present setting: forward, reverse, lean
+	local function feel() local v = fx() and fx().view return v and not v.error and v.feel end
+	local function idle() local v = fx() and fx().view return v and v.kept and "Ordinary springs suit this vehicle" or "Used once you press Optimize" end
 	local function ownWheels() local v = fx() and fx().view return v and not v.gen and v.wheels and #v.wheels > 0 end
 	local SAY = {
 		gen_length = function(v)
@@ -654,7 +713,13 @@ if CLIENT then
 			if v <= 0 then return "Auto: matches a track's turning" end
 			return ("Wheels span %d%% of the hull length"):format(v)
 		end,
+		ride_reverse = function()
+			local f = feel()
+			return f and ("Reverse %.0f\194\176/s, forward %.0f\194\176/s"):format(f[2], f[1]) or idle()
+		end,
 		firmness = function(v)
+			local f = feel()
+			if f then return ("Leans %.1f\194\176, shakes %.0f\194\176/s (was %.0f)"):format(f[3], f[1], f[6]) end
 			local mo = fx() and fx().Motion
 			local tail = mo and (": leans %.1f\194\176 in hard turns"):format(mo.targetLean(v)) or ""
 			if v < 20 then return "Floaty" .. tail end
@@ -686,6 +751,7 @@ if CLIENT then
 			return v > 0 and "Firmer front, softer rear" or "Firmer rear, softer front"
 		end,
 		travel_angle = function(v)
+			if feel() then return "Set by the optimized suspension" end
 			if on("auto_angle") then return "Set from the design bump height" end
 			if v <= 0 then return "Straight up and down" end
 			if v > 20 then return "Steep: driven wheels shake" end
@@ -698,16 +764,17 @@ if CLIENT then
 		wheel_ratio = function(v)
 			local view = fx() and fx().view or {}
 			if v <= 0 then
+				if view.weighs and view.stations and view.stations[1] then return ("Optimize chose %d kg each"):format(view.stations[1].wm) end
 				local st = view.gen and view.stations and view.stations[1]
 				return st and st.wm and ("Auto: %d kg each"):format(st.wm) or "Off: keeps your wheel masses"
 			end
 			if view.mass and view.wheels and #view.wheels > 0 then
 				local kg = math.max(1, view.mass / #view.wheels / v)
-				if v > 5 then return ("%.0f kg each: light, may chatter"):format(kg) end
+				if v > 5 then return ("%.0f kg each: light, less damping"):format(kg) end
 				if v < 1 then return ("%.0f kg each: heavy, shoves the hull"):format(kg) end
 				return ("Sets each wheel to %.0f kg"):format(kg)
 			end
-			if v > 5 then return "Very light wheels: may chatter" end
+			if v > 5 then return "Very light wheels: less damping" end
 			if v < 1 then return "Wheels heavier than the hull share" end
 			return ("Each wheel: 1/%g of its hull share"):format(v)
 		end,
@@ -813,24 +880,29 @@ if CLIENT then
 			.. "you see in the world and builds the suspension, even in midair. Your own wheels: right click the vehicle, "
 			.. "check the wheels it found, then press this; they stay where they are. Mass is read from everything physically constrained to the baseplate; "
 			.. "parented props are ignored. Dupe with AdvDupe2.")
-		tip(button(cp, "Optimize suspension for baseplate", "smarter_suspension_optimize"),
-			"Pick the baseplate and your wheels, press this, then Build. The tool test drives hundreds of suspensions on your vehicle's real weight, "
-			.. "balance and wheels, and works out where every rope and spring goes for this vehicle alone. "
-			.. "Moving Firmness, Wheel mass or another tuning setting afterwards goes back to ordinary springs. Ride height, wheel type, wheel size and hull height stay yours.")
+		tip(button(cp, function()
+			local job = fx() and fx().search
+			if job and RealTime() - job.at < 3 then return ("Optimizing %d%%: press to finish now"):format(job.share * 100) end
+			return "Optimize suspension for baseplate"
+		end, "smarter_suspension_optimize"),
+			"Pick your vehicle, press this, then Build. The tool test drives hundreds of suspensions on your vehicle's real weight, "
+			.. "balance and wheels, and works out where every rope and spring goes for this vehicle alone. It takes a few minutes while you play on; press this again later and it goes on from there. "
+			.. "Afterwards Firmness, Ride height and the wheel settings still work, and a dupe keeps the result.")
+		tip(check(cp, "Use the optimized suspension", "smarter_suspension_use_optimized"),
+			"On: Build uses the suspension Optimize worked out for this vehicle, if it has one. Off: ordinary springs, so you can feel the difference.")
 		tip(check(cp, "Optimize may change wheel weight", "smarter_suspension_tune_mass"),
-			"Off: your wheels keep their weight and the tool gets the most out of them. On: Optimize also picks the wheels' weight. "
-			.. "Light wheels shake the hull far less, so this is the biggest single gain, most of all on a light baseplate.")
-		tip(check(cp, "Mostly drives forward", "smarter_suspension_tune_forward"),
-			"Off: Optimize keeps the vehicle steady in reverse too. On: the wheels may lean back as they rise, so they give way to bumps. "
-			.. "The hull shakes less going forward, but reversing fast over bumps can trip it.")
+			"Off: your wheels keep their weight and the tool gets the most out of them. On: Optimize also picks the wheels' weight, which can be the biggest single gain.")
 		tip(button(cp, "Remove suspension from selected wheels", "smarter_suspension_remove"),
 			"Takes this tool's constraints off the selected wheels and puts back their old masses (or E + Reload). With only "
 			.. "the baseplate picked, removes the wheels the tool made for it.")
 
 		section(cp, "01", "Ride")
 		tip(rideSlider(cp, "Firmness", "firmness", 0, 100, 0),
-			"How far the hull may lean in a hard turn. For a steady gun on rough ground about 30 is best on most vehicles; firmer "
-			.. "leans less but kicks the gun over every bump. The springs, damping and front/rear balance are solved from your vehicle's weight, height and wheel spread.")
+			"How far the hull may lean in a hard turn or stop, the same for ordinary and optimized springs. Firmer stays flatter and feels the bumps more. "
+			.. "With ordinary springs about 30 is steadiest for a gun on rough ground. After Optimize most hulls stay calm even when kept flat: 50 is a good start.")
+		tip(rideSlider(cp, "Steady in reverse", "ride_reverse", 0, 100, 0),
+			"Works after Optimize, no need to press it again: move it, then Build. Left: the smoothest ride forwards, rougher in reverse. "
+			.. "Right: as smooth in reverse as this vehicle can be.")
 		tip(rideSlider(cp, "Ride height", "ride_offset", -20, 20, 1), "Raise (+) or lower (-) the hull from where you built it.")
 		tip(rideSlider(cp, "Travel angle (deg)", "travel_angle", 0, 45, 1),
 			"0: the wheels move straight up and down. Above 0 they rise backwards, like trailing arms, climb steps "
@@ -848,7 +920,7 @@ if CLIENT then
 
 		tip(rideSlider(cp, "Wheel mass", "wheel_ratio", 0, 10, 1),
 			"0 keeps your wheel masses (wheels the tool makes get a fitting one). Above 0, Build gives every wheel the hull's weight per wheel divided by this ratio: "
-			.. "about 2 to 2.5 is the sweet spot, above 5 they chatter, below 1 bumps shove the hull. Undo puts the old "
+			.. "2 to 5 rides best, above 5 they can hold less damping, below 1 bumps shove the hull. Undo puts the old "
 			.. "masses back.")
 
 		-- Shift + right click the baseplate and the tool makes the wheels: these set them (0 = automatic).

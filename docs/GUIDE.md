@@ -218,12 +218,13 @@ All settings are in the tool menu, under the motion preview (see [See it move](#
 read: each slider shows what its value will do as you drag it, and every control explains itself when you hover over
 it. Right click any slider to reset it.
 
-**The menu starts simple:** the preview, Build and Remove, three sliders and the Wheels choice. Everything else is
-under **Show every setting**.
+**The menu starts simple:** the preview, Build, Optimize with its two boxes, Remove, four ride sliders and the Wheels choice.
+Everything else is under **Show every setting**.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Firmness | 50 | Soft soaks up bumps but leans in turns; firm stays flat. 0 leans about 3° in a hard turn, 50 about 0.55°, 100 about 0.2° |
+| Firmness | 50 | How far the hull may lean in a hard turn, the same for ordinary and optimized springs: 0 about 3°, 50 about 0.55°, 100 about 0.2°. Firmer stays flatter and feels the bumps more |
+| Steady in reverse | 50 | Works after Optimize: 0 is smoothest forwards, 100 is as smooth in reverse as your vehicle can be (see [Tuning](#tuning)) |
 | Ride height | 0 | Raise (+) or lower (-) the hull from where you built it |
 | Travel angle (deg) | 0 | 0 = wheels move straight up and down; above 0 they rise backwards, like trailing arms, and climb kerbs and steps more easily. Above 20 a tilted axis puts part of the driving force on the springs and driven wheels shake in turns (the tool warns) |
 | Track length | 0 | Length of track the generated wheels stand in for (16 to 8000); 0 = 85% of the hull, centred under the weight |
@@ -248,9 +249,10 @@ ratio r:
 | 0 (default) | Wheels keep the masses you gave them |
 | above 0 | Every wheel is set to (hull mass / number of wheels) / r. The slider shows the kg as you drag it, and the HUD and preview already use it |
 
-About 2 to 2.5 is the sweet spot: the full damping still fits under the anti-shake cap at about 3 Hz (see
-[Limits](#limits)). Higher numbers mean lighter wheels, whose damping gets capped; they chatter above 5. Below 1
-the wheels outweigh their share of hull and bumps shove it around. Undoing the build restores the old masses;
+2 to 5 rides best (four vehicles in the tool's model). Higher numbers mean lighter wheels, which can hold less damping
+(see [Limits](#limits)), so the hull bounces a little longer. They do not chatter as long as the tool sets the damping: on a
+dedicated server 25 kg wheels under a 3000 kg hull (12:1) shook it 5 to 22% more over bumps than 50 kg ones, and that was all.
+Below 1 the wheels outweigh their share of hull and bumps shove it around. Undoing the build restores the old masses;
 **Remove** leaves the masses as they are. Dupes keep the new masses through the shared `mass` modifier, which the
 tool registers when no weight tool has.
 
@@ -323,23 +325,40 @@ How it is worked out, and why wheel count and size matter:
 
 ## Tuning
 
-- **Quickest: press Optimize suspension for baseplate.** It aims for a steady gun. For each try it drives your vehicle's
-  real weight, balance and springs over the same uneven ground with a hard turn and a hard stop, and keeps the setting
-  where a gun that can turn 10 degrees a second wanders least off its aim. It moves Firmness and sets Travel angle to 10.
-- **Then it works out a suspension for that vehicle alone.** Where both ropes and the spring of every axle end, how stiff
-  and how damped each one is, and the preload that holds each wheel's true share of the weight. It test drives some
-  hundreds of layouts in a model checked against a dedicated server, forwards and in reverse, and refuses any that could
-  shake, collapse, lean far or fall over in reverse. It takes up to a few minutes and works in the background. No two
-  vehicles get the same one. If ordinary springs are as good, it says so and keeps them. Moving Firmness or another
-  spring setting afterwards goes back to ordinary springs.
-- **Your wheels keep their weight** unless you tick **Optimize may change wheel weight**. Light wheels shake the hull
-  least: at any hull weight the search picks wheels of about 2% of the hull each. That also means a heavier baseplate
-  rides better mostly when the wheels are heavy: with 50 kg wheels, 300, 600 and 1200 kg hulls turned 26.5, 19.2 and
-  17.4 degrees a second over the same ground; with the wheels' weight free, all three turned 13 to 14.
-- **Mostly drives forward** lets the wheels lean back as they rise, so they give way to a bump instead of climbing it. It
-  is meant for small wheels: on a vehicle with wheels of radius 10, three runs gave 13 to 19 degrees a second with it and 14 to
-  23 without. Fast reversing over bumps can trip the vehicle.
-- **With wheels the tool makes** it also chooses how many (3 to 5 a side) and how far apart.
+- **Quickest: press Optimize suspension for baseplate.** It works out a suspension for that vehicle alone: where both ropes and
+  the spring of every axle end, how stiff and how damped each one is, and the preload that holds each wheel's true share of
+  the weight. It test drives some hundreds of layouts in a model checked against a dedicated server, forwards and in reverse,
+  over bumps, obstacles, waves and hills, and refuses any that could shake, collapse, lean far or fall over. That takes two
+  to five minutes for most vehicles while you play on (it uses at most 4 ms of each server tick). Press it again while it
+  works to take the best one so far, or later to go on from there: it never ends up rougher than what you had. No two
+  vehicles get the same one, and a dupe or save keeps it.
+- **Two sliders then choose, without another search.** Optimize keeps a list of suspensions that all passed its test drive.
+  Move a slider, read the figures under it, then Build.
+  - **Firmness** says how far the hull may lean in a hard turn, exactly as it does for ordinary springs. You get the calmest
+    suspension within that. In the tool's model it is never rougher than ordinary springs at the same Firmness. Where even
+    ordinary springs cannot be that flat (a heavy turret up high), it may lean as far as the model expects of them: the figure
+    under the slider says how far.
+  - **Steady in reverse** (starts at 50): left lets the wheels lean back as they rise, so they give way to a bump instead of
+    climbing it. That smooths the ride forwards and roughens it in reverse. Right is as smooth in reverse as the vehicle can be.
+  - **What soft buys, and what it costs.** Four tanks in the tool's model at Firmness 0 against 50: 25 to 40% calmer over rows of
+    bumps, but 10 to 46% rougher on long waves, single obstacles and hills, and a deeper nod after braking. Go soft for a field
+    of small bumps, stay near 50 for everything else.
+- **If ordinary springs are as good, it says so** and sets them for a steady gun instead: it moves Firmness, sets Travel angle to
+  10, and keeps the setting where a gun that can turn 10 degrees a second wanders least off its aim. Untick **Use the
+  optimized suspension** to feel ordinary springs at any time.
+- **Your wheels keep their weight** unless you tick **Optimize may change wheel weight**; then Build sets it. Light wheels shake
+  the hull least: when it may choose, the search takes wheels of about 2 to 5% of the hull each. A heavier baseplate rides
+  better mostly when the wheels are heavy for it. In the tool's model, with 50 kg wheels, hulls of 300, 600, 1200 and 2400 kg
+  turned 30, 25, 18 and 15 degrees a second over the same ground; with the wheels' weight free, all four came to 15 to 19.
+- **With wheels the tool makes** it chooses their weight too. Wheels per side, Track length and Wheel size stay as you set them; on
+  0 it takes five a side, close enough together that the vehicle still turns easily on the spot. Four tank hulls driven over rows of
+  bumps on a dedicated server shook 34 to 43% less than on ordinary springs and got over 39 of 48 rows instead of 32, at 10 to 14% less
+  speed over the bumps. The higher a hull stands on small wheels, the less there is to win: in the tool's model a 1200 kg plate
+  gained half at the automatic height and a fifth with the hull at 35 units.
+  - **Reach or turning, your choice.** The same four hulls on four wheels a side, spread over nine tenths of the hull, got over 46 of the
+    48 rows, about 9% faster, and three of them shook 10 to 27% less again. But at part throttle they hardly turned on the spot: 20 to
+    320 degrees in 4 seconds instead of 440 to 740. To try it, set Wheels per side to 4, drag Track length until the ghost wheels
+    nearly reach the hull's ends, and press Optimize again.
 - **For a gun, softer than you would think.** One 10-wheel tank driven over the same rough ground on a dedicated server:
   a stabilised gun wandered least at Firmness 10 to 30, about 20% more at 50 and about twice as much at 100, where
   little room is left for damping. Wheels that rise backwards help too, but only driving forwards: at 20 degrees the
@@ -365,9 +384,9 @@ How it is worked out, and why wheel count and size matter:
 - **Leans too much in turns or feels like a car:** raise the bounce frequency (try 3.5 Hz). Big wheels lean more.
 - **Crashes over bumps:** lower the frequency, or add a bump stop.
 - **Rocks back and forth after a bump:** raise the damping ratio toward 0.6 (light wheels may cap it, see below).
-- **"can only take N% of the damping" in the tuning notes:** your wheels are too light for the damping you asked for. VPhysics shakes a
-  wheel once its damping passes roughly `0.8 x wheel mass x tickrate`, so the tool caps it at 0.62 of that. Use
-  heavier wheels or a lower damping ratio. Manual damping overrides are not capped.
+- **"can only take N% of the damping" in the tuning notes:** your wheels are too light for the damping you asked for. VPhysics
+  shakes a wheel that one physics step pushes too far, so the tool stops at about `1.3 x wheel mass x tickrate`, less on stiff
+  springs. Use heavier wheels or a lower damping ratio. Manual damping overrides are not capped.
 - **Pitches nose-up or nose-down at rest with a travel angle:** the wheels are rubbing on each other. Overlapping
   neighbours push apart, and an angled travel axis turns part of that push into spring load (about 1.2 degrees at 20
   degrees on 95-unit wheels 80 apart). The tool no-collides touching wheels while No-collide is on and warns when it is
@@ -378,22 +397,23 @@ How it is worked out, and why wheel count and size matter:
 What the physics allows, whichever menu you use (f = bounce frequency, H = height of the weight above the ground,
 w = half the distance between the outer wheels, r = hull weight per wheel / wheel mass):
 
-- **Firmer springs get less damping.** The anti-shake cap allows a damping ratio of at most about `3.3 / (f x r)`
-  at 66 tick. With 100 kg wheels under 250 kg of hull each, that is 0.43 at 3 Hz but 0.26 at 5 Hz. Heavier wheels
-  raise it.
+- **Firmer springs get less damping.** A wheel can hold a damping ratio of at most about `6.9 / (f x r) - 0.024 f` at 66 tick.
+  With 100 kg wheels under 250 kg of hull each, that is 0.85 at 3 Hz but 0.43 at 5 Hz. Heavier wheels raise it.
 - **Too soft falls over on its own springs** below about `sqrt(600 H) / (2 pi w)` Hz: 0.4 Hz for a typical tank,
   over 1 Hz for a tall build on close-set wheels. The preview says TIPS OVER.
 - **Lean depends on the build, not just on Hz:** about `a H / (4 pi^2 f^2 w^2 - 600 H)` radians in a turn of
   `a` units/s². That is why Firmness solves the Hz per vehicle. Simple mode stays between 1 and 5 Hz; a note says when
   Firmness cannot go further.
 - **Tipping over is geometry.** How hard a push rolls the whole vehicle is mostly `w / H`; springs barely change it.
-- **One Elastic is at most 50000 stiff**, whatever constant it is given (measured: 60000 and 150000 both act as
+- **One Elastic is at most 50000 stiff and 10000 damped**, whatever it is given (measured: 60000 and 150000 both act as
   50000). The tool puts up to 10 side by side on a wheel (server setting below): 500000 a wheel, about 17 t on 12
   wheels at 3 Hz or 38 t at 2 Hz. Heavier builds come out softer than asked and a note says so.
 - **A light hull cannot take very stiff, well damped springs.** The physics step can only follow motion up to a point:
   past it the hull rattles itself apart (measured: a 1100 kg plate on 150000 a wheel did; the same on 2200 kg did not).
-  The tool checks the hull's real mass and inertia and eases the damping first, the stiffness only if it must, and
-  says by how much and why. Each spring turns the hull `(wheel spread / weight spread)^2` times harder than it lifts
+  With step `dt`, a spring of stiffness `k` and damping `c` pushes `2 c dt + k dt²` a step, and what all springs do together
+  to the hull and wheels in their worst motion must stay under 4. That limit is proved for any number of wheels and
+  matched the game to three digits in free fall. The tool keeps to 3.5: it checks the hull's real mass and inertia, eases
+  the damping first, the stiffness only if it must, and says by how much and why. Each spring turns the hull `(wheel spread / weight spread)^2` times harder than it lifts
   it, so wheels set far outside a hull whose weight sits in the middle (a thin plate, parented armour) reach the limit
   first, in roll. Because the tool sizes the springs (and, with the Wheel mass slider, the wheels) to the weight, more
   weight does not change this; wheels closer in, heavy parts further out or a lower Firmness do. With Gap automatic,

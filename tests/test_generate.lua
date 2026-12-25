@@ -390,21 +390,39 @@ end
 -- the full search on a bare baseplate: count, spacing and weight chosen too, and both the preview and the build use it
 do
 	local b = prop(1200, Vector(0, 0, 200), 90, 45, 3)
-	local cfg = { advanced = 0, firmness = 50, axles = 1, travel_angle = 10, gen_height = 25, ride_offset = 5 }
-	SS.TailorTries, SS.TailorTrial = 200, 40 math.randomseed(5)
+	local J = 0.0254 ^ 2 / 12 * 1200 -- a real plate's resistance to turning
+	b.GetPhysicsObject().GetInertia = function() return Vector((90 ^ 2 + 36) * J, (180 ^ 2 + 36) * J, (180 ^ 2 + 90 ^ 2) * J) end
+	local cfg = { advanced = 0, firmness = 50, axles = 1, travel_angle = 10, gen_height = 15, ride_offset = 5 }
+	SS.TailorTries = 100 math.randomseed(5)
 	local before = #created
-	local fig, set = SS.TailorGenerated(b, cfg)
-	ok(fig, "searches made wheels: " .. tostring(set))
+	local fig, other, set = SS.TailorGenerated(b, cfg)
+	ok(fig, "searches made wheels: " .. tostring(other))
 	ok(#created == before, "searching spawns no wheels")
 	if fig then
 		for k, v in pairs(set) do cfg[k] = v end
 		local p, err = SS.PlanGenerated(b, cfg)
 		ok(p and p.tailored, "the preview plans the found suspension: " .. tostring(err))
-		print(("made wheels: %d a side, %.0f kg each, %d constraints, %.1f against %.1f deg/s"):format(set.gen_wheels, p.stations[1].wheelMass, fig.constraints, fig.rate, fig.plain or -1))
+		print(("made wheels: %d a side, %.0f kg each, %d constraints, %.1f against %.1f deg/s"):format(set.gen_wheels, p.stations[1].wheelMass, fig.constraints, fig.rate, other.rate))
+		ok(fig.move < other.move, "steadier than ordinary springs on the same wheels")
 		ok(#p.stations <= 10 and fig.constraints <= 50, "at most 11 physical props and 50 constraints")
-		ok(p.gen.lay.height == 30, "hull height and ride height stay the player's, got " .. p.gen.lay.height)
-		cfg.gen_wheels = set.gen_wheels == 3 and 4 or 3
+		ok(p.gen.lay.height == 20, "hull height and ride height stay the player's, got " .. p.gen.lay.height)
+		for i, st in ipairs(p.stations) do
+			local d, A = st.springL - st.centerL, st.arms[1]
+			local u = (st.arms[2] - A):GetNormalized()
+			local r = st.centerL - A
+			local path = u:Cross(r - u * r:Dot(u)):GetNormalized() -- which way the wheel moves on its two ropes
+			local held = st.constant * st.preload * d:Dot(path) / d:Length() / path:Dot(p.up)
+			ok(math.abs(held / st.load - 1) < 0.02, ("wheel %d carries its load at the height asked for: %.0f of %.0f"):format(i, held, st.load))
+		end
+		ok(set.gen_wheels == 5 and set.gen_length == nil and p.gen.lay.n == 5, "automatic: five a side on the automatic row")
+		ok(2 * p.gen.lay.half / (p.gen.lay.span * Lay.spreadFactor(5)) >= Lay.EASY - 1e-6, "which turns easily on the spot")
+		cfg.gen_wheels = 3
 		ok(not SS.PlanGenerated(b, cfg).tailored, "another wheel count hands back ordinary springs")
+		cfg.gen_length = 120 SS.TailorTries = 20
+		local f3, _, s3 = SS.TailorGenerated(b, cfg)
+		for k, v in pairs(s3 or {}) do cfg[k] = v end
+		local p3 = SS.PlanGenerated(b, cfg)
+		ok(f3 and cfg.gen_wheels == 3 and cfg.gen_length == 120 and #p3.stations == 6 and p3.tailored, "Wheels and Track length set by the player stay as they are")
 	end
 end
 

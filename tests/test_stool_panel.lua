@@ -11,6 +11,7 @@ GetConVar = function(n)
 		GetString = function() return tostring(cv[n] or "") end }
 end
 RunConsoleCommand = function(n, v) cv[n] = v end
+RealTime = function() return 100 end
 local callbacks, commands = {}, {}
 cvars = { AddChangeCallback = function(name, fn) callbacks[name] = fn end }
 concommand = { Add = function(name, fn) commands[name] = fn end }
@@ -24,6 +25,7 @@ TOOL = {}
 local log -- every control the panel adds, in order: { kind, label, cvar, lo, hi, describe, panel = fake panel }
 local function rec(kind)
 	return function(_, label, cvar, lo, hi, dec, describe)
+		if type(label) == "function" then label = label() end -- a button that says how far it is
 		local p = { SetTooltip = function(self, t) self.tip = t end, SetKids = function(self, k) self.kids = k end }
 		log[#log + 1] = { kind, label, cvar, lo, hi, describe, panel = p }
 		return p
@@ -64,11 +66,33 @@ log = {}
 panel.init = true
 TOOL.BuildCPanel(panel)
 local simple = of("slider")
+ok(#simple == 9 and simple[2][3] == "smarter_suspension_ride_reverse", "simple menu: the reverse dial stands under Firmness")
+-- after Optimize they show how the suspension they pick rides
+local firm, back = simple[1][6], simple[2][6]
+ok(back(50) == "Used once you press Optimize" and firm(50):find("^Balanced"), "before Optimize: the reverse dial says it does nothing yet, Firmness speaks for ordinary springs")
+SmarterSuspensionFX.view = { kept = true }
+ok(back(0) == "Ordinary springs suit this vehicle", "and when Optimize kept ordinary springs")
+SmarterSuspensionFX.view = { feel = { 12.4, 17.5, 1.8, 1.2, 1.8, 31.5 }, weighs = true, stations = { { wm = 40 } } }
+ok(firm(50) == "Leans 1.8\194\176, shakes 12\194\176/s (was 32)", "Firmness shows lean, shake and what ordinary springs would do: " .. firm(50))
+ok(back(50) == "Reverse 18\194\176/s, forward 12\194\176/s", "the reverse dial shows both ways: " .. back(50))
+ok(simple[4][6](10) == "Set by the optimized suspension" and simple[5][6](0) == "Optimize chose 40 kg each", "Travel angle and Wheel mass say what Optimize set")
+ok(#firm(50) <= 40 and #back(50) <= 40, "these fit the slider")
+SmarterSuspensionFX.view = nil
+table.remove(simple, 2)
 ok(#simple == 8 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
 	and simple[3][3] == "smarter_suspension_travel_angle" and simple[4][3] == "smarter_suspension_wheel_ratio"
 	and simple[5][3] == "smarter_suspension_gen_length" and simple[6][3] == "smarter_suspension_gen_wheels"
 	and simple[7][3] == "smarter_suspension_gen_diameter" and simple[8][3] == "smarter_suspension_gen_height",
 	"simple menu: Firmness, Ride height, Travel angle, Wheel mass, then Track length, Wheels per side, Wheel size, Hull height")
+-- the Optimize button says how far it is while a search runs
+ok(of("button")[2][2] == "Optimize suspension for baseplate", "at rest it says what it does")
+SmarterSuspensionFX.search = { share = 0.42, at = 99 }
+TOOL.BuildCPanel(panel)
+ok(of("button")[2][2] == "Optimizing 42%: press to finish now", "while it works it says how far it is: " .. of("button")[2][2])
+SmarterSuspensionFX.search = { share = 0.42, at = 90 } -- the server went quiet
+TOOL.BuildCPanel(panel)
+ok(of("button")[2][2] == "Optimize suspension for baseplate", "a search that went quiet is not shown for ever")
+SmarterSuspensionFX.search = nil
 -- the generated-wheel sliders say what 0 (automatic) chose, from the server's plan of the picked hull
 SmarterSuspensionFX.view = { gen = { n = 5, d = 48, w = 17, height = 29, row = 170, match = 0.909 } }
 ok(simple[5][6](0) == "Auto: 170 long, under the weight" and simple[6][6](0) == "Auto: 5 a side, 91% like a track"
@@ -107,7 +131,7 @@ end
 -- the Wheel mass slider warns about its own extremes while you drag
 local wm = simple[4][6]
 SmarterSuspensionFX.view = { mass = 1000, wheels = { 1, 2 } }
-ok(wm(0):find("keeps your wheel masses") and wm(2):find("Sets each wheel") and wm(8):find("chatter") and wm(0.5):find("shoves"),
+ok(wm(0):find("keeps your wheel masses") and wm(2):find("Sets each wheel") and wm(8):find("less damping") and wm(0.5):find("shoves"),
 	"Wheel mass slider describes off, sweet spot, too light and too heavy")
 SmarterSuspensionFX.view = nil
 ok(#wm(8) <= 40 and #wm(0.5) <= 40, "Wheel mass descriptions fit the slider")

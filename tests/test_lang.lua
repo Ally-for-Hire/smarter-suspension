@@ -16,12 +16,13 @@ local ENGLISH = {
 	["Smarter Suspension"] = true, ["SMARTER SUSPENSION"] = true, ["Constraints"] = true, ["Trebuchet MS"] = true,
 	["Think"] = true, ["MOD"] = true, ["addons/*"] = true, ["Axis"] = true, ["Ballsocket"] = true, ["Ent"] = true,
 	["Rope"] = true, ["Elastic"] = true, ["Weld"] = true, ["Default"] = true, ["HUD size multiplier"] = true, ["Use the Smarter Suspension tool"] = true,
-	["Show the menu motion preview as still pictures"] = true, [" (toggle: set it yourself)"] = true,
+	["Show the menu motion preview as still pictures"] = true, [" (toggle: set it yourself)"] = true, [" direction "] = true,
 }
 local PIECES = {
 	", spread over {1} ticks to spare the server", "Build stopped: ", ". Nothing was left half built.",
 	"the baseplate was removed while building", "a wheel was removed while building", "the old suspension did not go away",
 	"Suspension built: {1} wheels, {2} constraints ({3} old wheel links replaced){4}.", "WHEEL {1}  -  {2}",
+	"Optimized suspension built: {1} wheels, {2} constraints ({3} old wheel links replaced){4}.",
 	"Hull sits {1} units {2}", "Build replaces {1} wheel mount{2} on other hull parts (old axles or arms).",
 	"Can flip {1} at {2} g, and the tyres grip up to {3} g: the weight sits {4} above the ground, the wheels reach only {5} {6}. Wider-set wheels or lower weight fix it; springs barely help.",
 	"end over end", "to each side", "fore and aft",
@@ -38,6 +39,8 @@ for _, p in ipairs(PIECES) do ENGLISH[p] = true end
 local JOINED = {
 	"Suspension built: 6 wheels, 26 constraints (0 old wheel links replaced).",
 	"Suspension built: 6 wheels, 26 constraints (2 old wheel links replaced), spread over 3 ticks to spare the server.",
+	"Optimized suspension built: 6 wheels, 26 constraints (0 old wheel links replaced).",
+	"Optimized suspension built: 6 wheels, 26 constraints (2 old wheel links replaced), spread over 3 ticks to spare the server.",
 	"Build stopped: the baseplate was removed while building. Nothing was left half built.",
 	"Build stopped: a wheel was removed while building. Nothing was left half built.",
 	"Build stopped: the old suspension did not go away. Nothing was left half built.",

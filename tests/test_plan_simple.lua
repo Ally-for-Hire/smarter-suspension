@@ -219,6 +219,8 @@ ok(carPlan.hullMounts == nil, "car wheels: no mount warning")
 -- server's smarter_suspension_max_springs (default 10); past that the plan uses what is delivered and says so
 ok(SS.SpringMax == 50000 and SS.SpringCount(40000) == 1 and SS.SpringCount(50000) == 1 and SS.SpringCount(50001) == 2
 	and SS.SpringCount(1e9) == 10, "spring count: one per 50000, at most 10")
+ok(SS.SpringCount(40000, 10000) == 1 and SS.SpringCount(40000, 10001) == 2 and SS.SpringCount(160000, 15000) == 4 and SS.SpringCount(1, 1e9) == 10,
+	"spring count: also one per 10000 of damping")
 local heavyHull, heavyWheels = ent(40000, Vector(0, 0, 0), 20), testbed()
 local hv = SS.Plan(heavyHull, heavyWheels, { advanced = 1, manual = "frequency", frequency = 3 })
 local hvSaid = false

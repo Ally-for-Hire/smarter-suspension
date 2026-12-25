@@ -147,7 +147,7 @@ end
 -- 7. The example tank uses the planner and the damper cap.
 do
 	local v = tank(3.0, 1.2)
-	for _, s in ipairs(v.stations) do ok(s.c <= 0.62 * 100 * 66 + 1e-6, "example damping is capped") end
+	for _, s in ipairs(v.stations) do ok(s.c <= 3400 + 1e-6, "example damping is what a physics step can follow") end
 	local w = Mo.words({ freq = 3, lean = 1, dive = 0.5, bounces = 1 })
 	ok(w.freq == "MEDIUM" and w.lean == "SOME LEAN" and w.dive == "FLAT" and w.bounce == "ONE BOUNCE", "words")
 end
@@ -201,16 +201,19 @@ do
 		"metrics: the swing is a push of g S / W on top of the hard turn")
 
 	-- auto bias (the firmest rear that costs no ride), on the layouts measured natively in ss_steertest.lua:
-	-- weight ahead of the wheels' middle takes a strong rear bias, weight behind takes none
+	-- weight ahead of the wheels' middle takes a strong rear bias, weight behind at most a slight one
 	local function tune(xs, firm)
 		local ys = { -41, -41, -41, 41, 41, 41 }
 		local function build(f, b)
 			local p = Ma.plan({ xs = xs, ys = ys, sprungMass = 1060, gravity = Mo.G, frequency = f, dampingRatio = S.zeta, mode = 1,
 				bias = b, travelAngle = 0, rideOffset = 0, overrideConstant = 0, overrideDamping = 0, overridePreload = -1 })
 			local v = { mass = 1060, h = 6, radius = 21, wheelMass = 600, stations = {} }
+			local st, wms = {}, {}
+			for i, s in ipairs(p.stations) do st[i], wms[i] = { s.constant, math.min(s.damping, Ma.wheelDamping(s.constant, 100, 1 / 66)) }, 100 end
+			local _, ease = Ma.stabilize(st, xs, ys, wms, 1060, 1060 * 95 ^ 2 / 12, 1060 * 190 ^ 2 / 12, 1 / 66) -- a 190 x 95 plate
 			for i = 1, 6 do
 				local s = p.stations[i]
-				v.stations[i] = { x = xs[i], y = ys[i], z = -6, r = 21, k = s.constant, c = math.min(s.damping, 0.62 * 100 * 66), m = s.mass }
+				v.stations[i] = { x = xs[i], y = ys[i], z = -6, r = 21, k = s.constant, c = st[i][2] * ease, m = s.mass }
 			end
 			return v
 		end
@@ -219,7 +222,7 @@ do
 	local fA, bA = tune({ 51, -21, -93, 51, -21, -93 }, 50)
 	local _, bB = tune({ 93, 21, -51, 93, 21, -51 }, 50)
 	ok(bA <= -0.5, ("weight ahead: strong rear bias (%g)"):format(bA))
-	ok(bB == 0, ("weight behind: no bias (%g)"):format(bB))
+	ok(bB >= -0.25 and bB > bA, ("weight behind: at most a slight bias (%g)"):format(bB))
 	ok(fA >= S.fmin and fA <= S.fmax, "tuned frequency in range")
 end
 

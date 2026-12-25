@@ -152,29 +152,59 @@ function M.distributeLoads(xs, ys, weight)
 	return loads, unsupported
 end
 
--- Can one physics step follow the built suspension? Each motion (the hull bouncing, rolling and pitching on its
--- springs, and each wheel on its own spring) with stiffness K, damping C and mass (or inertia) m takes, per step dt,
--- h = sqrt(K/m) dt and b = C dt / m. A semi-implicit step (Source's) is stable while h^2 + 2b < 4; measured natively
--- (selftest ss_stiffprobe.lua: a 1100 kg hull rattles from about 4.5 on this estimate, 2200 kg hulls stay steady at
--- 3.2), so plans keep every motion at or under M.STEP_Q. st[i] = { k, c } per wheel (totals); xs, ys about the centre
--- of mass; wms: wheel masses; mass, Iroll, Ipitch: the rigid hull. Returns the worst Q, its motion, h^2 and b.
-M.STEP_Q = 3.2
+-- Can one physics step follow the built suspension? A spring and its damper push hull and wheel once a step, so what
+-- counts is the fastest motion of the whole vehicle on them: hull up, rolling or pitching against its wheels. Per step dt
+-- every wheel's spring gives a push of q = 2 c dt + k dt^2; the worst motion's push on the masses it moves, Q, must stay
+-- under 4, or each step overshoots by more than the last. That is proved for the semi-implicit step Source takes. Measured on a
+-- dedicated server: hulls on six wheels in free fall follow it to three digits (a knock dies out at Q 3.9 and grows at 4.2), and
+-- vehicles driven over bumps got smoother with more damping up to 4.2 and flew apart at 4.6.
+-- Taking hull and wheel one at a time reads too low: they move against each other, so with equal wheels their shares add up.
+-- st[i] = { k, c } per wheel (totals); xs, ys about the centre of mass; wms: wheel masses; mass, Iroll, Ipitch: the rigid
+-- hull. Returns Q, what moves most in that motion, and the parts of Q that come from stiffness and (half) from damping.
+M.STEP_Q = 3.5
+-- The most damping one wheel can take with springs of stiffness k: three quarters of that, the rest is for the hull in the same motion.
+function M.wheelDamping(k, wm, dt)
+	dt = max(dt, 1e-4)
+	return max(0.1 * wm / dt, (0.75 * M.STEP_Q * wm / dt - k * dt) / 2)
+end
 function M.stepCheck(st, xs, ys, wms, mass, Iroll, Ipitch, dt)
-	local Kz, Cz, Kr, Cr, Kp, Cp = 0, 0, 0, 0, 0, 0
+	local n, a, q = #st, {}, {}
+	local sm, sr, sp = 1 / sqrt(max(mass, 1e-6)), 1 / sqrt(max(Iroll, 1e-6)), 1 / sqrt(max(Ipitch, 1e-6))
+	for i = 1, n do
+		local s = sqrt(max(2 * st[i][2] * dt + st[i][1] * dt * dt, 0))
+		q[i], a[i] = s, { s * sm, s * ys[i] * sr, s * xs[i] * sp, s / sqrt(max(wms[i] or 1, 1e-6)) }
+	end
 	local worst, which, wh, wb = -1, "heave", 0, 0
-	local function consider(K, C, m, name)
-		m = max(m, 1e-6)
-		local h2, b = K / m * dt * dt, C * dt / m
-		if h2 + 2 * b > worst then worst, which, wh, wb = h2 + 2 * b, name, h2, b end
+	for start = 1, 4 do -- the largest eigenvalue by repeated steps, from each kind of motion: up, roll, pitch, one wheel
+		local u1, u2, u3, w = start == 1 and 1 or 0, start == 2 and 1 or 0, start == 3 and 1 or 0, {}
+		for i = 1, n do w[i] = -0.3 * a[i][4] * (start < 4 and a[i][start] or 1) end
+		local top = 0
+		for _ = 1, 25 do -- reads 0.1% low at most
+			local h1, h2, h3, s = 0, 0, 0, 0
+			for i = 1, n do
+				local e = a[i]
+				local r = e[1] * u1 + e[2] * u2 + e[3] * u3 - e[4] * w[i]
+				h1, h2, h3 = h1 + e[1] * r, h2 + e[2] * r, h3 + e[3] * r
+				w[i] = -e[4] * r
+				s = s + w[i] * w[i]
+			end
+			top = sqrt(s + h1 * h1 + h2 * h2 + h3 * h3)
+			if top < 1e-12 then break end
+			u1, u2, u3 = h1 / top, h2 / top, h3 / top
+			for i = 1, n do w[i] = w[i] / top end
+		end
+		if top > worst + 1e-9 then
+			local wheels, h2, b = 0, 0, 0
+			for i = 1, n do
+				local e = a[i]
+				local r = (e[1] * u1 + e[2] * u2 + e[3] * u3 - e[4] * w[i]) / max(q[i], 1e-9) -- how far this spring moves in it
+				wheels, h2, b = wheels + w[i] * w[i], h2 + st[i][1] * dt * dt * r * r, b + st[i][2] * dt * r * r
+			end
+			worst, which, wh, wb = top, "wheel", h2, b
+			local most = wheels
+			for name, x in pairs({ heave = u1 * u1, roll = u2 * u2, pitch = u3 * u3 }) do if x > most then most, which = x, name end end
+		end
 	end
-	for i = 1, #st do
-		local k, c, y2, x2 = st[i][1], st[i][2], ys[i] ^ 2, xs[i] ^ 2
-		Kz, Cz, Kr, Cr, Kp, Cp = Kz + k, Cz + c, Kr + k * y2, Cr + c * y2, Kp + k * x2, Cp + c * x2
-		consider(k, c, wms[i] or 1, "wheel")
-	end
-	consider(Kz, Cz, mass, "heave")
-	consider(Kr, Cr, Iroll, "roll")
-	consider(Kp, Cp, Ipitch, "pitch")
 	return worst, which, wh, wb
 end
 

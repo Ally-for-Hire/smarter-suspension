@@ -423,6 +423,20 @@ function FX.DrawHUD(view)
 		surface.SetAlphaMultiplier(open)
 		hy = hy + h + S(6)
 	end
+	local job = FX.search
+	if job and now - job.at < 3 then -- Optimize at work: how far, and what it has found
+		local w, h, x = S(440), S(job.best > 0 and 52 or 34), ScrW() / 2
+		box(x - w / 2, hy, w, h)
+		shadowText(("Test driving suspensions: %d%%"):format(job.share * 100), "SSHL_Text", x, hy + S(6), AMBER, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 50)
+		surface.DrawRect(x - S(210), hy + S(25), S(420), S(3))
+		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 230)
+		surface.DrawRect(x - S(210), hy + S(25), S(420) * smooth("search", job.share * 100) / 100, S(3))
+		if job.best > 0 then
+			shadowText(("Shakes %.0f\194\176/s so far, ordinary springs %.0f\194\176/s"):format(smooth("best", job.best), job.usual), "SSHL_Text", x, hy + S(31), WHITE, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		end
+		hy = hy + h + S(6)
+	end
 	if step == 1 then
 		hintLine(hy, { { "key", "RMB" }, { "text", "your vehicle (any part of it)" } }, open)
 		noWheels(hy + S(36), open)
@@ -741,14 +755,14 @@ local function cardRows(view, s)
 			{ "PRELOAD", ("%.1f"):format(st.p or 0) }, { "CARRIES", ("%d kg"):format(st.m or 0) },
 			{ "BOUNCE", ("%.2f Hz"):format(st.f or 0) } }
 	elseif s.kind == "arm" then
-		return { { "ROPE", "rigid" }, { "LENGTH", ("%d"):format(view.armLength or 1000) },
+		return { { "ROPE", "rigid" }, { "LENGTH", ("%d"):format(st.a1 and (st.a1 - st.cL):Length() or view.armLength or 1000) },
 			{ "HOLDS", "wheel in place" } }
 	elseif s.kind == "axle" then
 		return { { "SPINS FREELY", "about this line" }, { "OTHER ROTATION", "locked" } }
 	end
 	return { { "BUMP", st.ul and ("%.1f  stop"):format(st.ul) or "design only" },
 		{ "DROOP", st.dl and ("%.1f  stop"):format(st.dl) or ("%.1f  spring free"):format(st.p or 0) },
-		{ "TRAVEL ANGLE", ("%.0f deg"):format(view.angle or 0) } }
+		not st.a1 and { "TRAVEL ANGLE", ("%.0f deg"):format(view.angle or 0) } or nil }
 end
 
 function FX.DrawLabels(view)
@@ -1144,6 +1158,7 @@ local function motionData()
 	local veh = real and vehicleFromView(v) or exampleVehicle()
 	local c = { key = key, at = now, veh = veh, real = real, bump = bump, frames = {}, peak = {} }
 	c.metrics = Motion.metrics(veh, { bump = bump })
+	if v.feel then c.metrics.lean, c.metrics.dive = v.feel[4], v.feel[5] end -- the driving simulator knows the slanted ropes, this model does not
 	-- handling: grip, skid-steer, climbing, turns at speed (handling.lua); the tyres' friction comes from the server,
 	-- the example tank wears the generated wheels' jeeptire (1.337)
 	local car = real and (v.axles or 1) == 0
@@ -1559,7 +1574,7 @@ function FX.Button(cp, label, cmd, primary)
 		local hov = hoverOf(self)
 		self.flash = mmax(0, self.flash - FrameTime() * 4)
 		hevBox(w, h, hov, (primary and 34 or 0) + hov * 26 + self.flash * 90)
-		simpleText(upper(L(label)), "SSHL_MenuSub", w / 2, h / 2, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		simpleText(upper(L(type(label) == "function" and label() or label)), "SSHL_MenuSub", w / 2, h / 2, hov > 0.5 and WHITE or MENU_TXT, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
 	end
 	cp:AddItem(p)
 	return p

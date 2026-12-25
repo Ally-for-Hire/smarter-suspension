@@ -135,7 +135,9 @@ timer = { Simple = function(_, fn) queue[#queue + 1] = fn end }
 CurTime = function() return now end
 CPPI, CAMI = false, false
 CreateConVar = function(name) return { GetInt = function() return name:find("max_wheels") and 24 or 0 end } end
-net = { Start = function() end, WriteString = function(s) notes[#notes + 1] = s end, WriteUInt = function() end, Send = function() end }
+local shares, first = {}, nil -- how far a search says it is
+net = { Start = function(n) first = n == "SmarterSuspension_Search" end, WriteString = function(s) notes[#notes + 1] = s end, WriteUInt = function() end,
+	WriteFloat = function(v) if first then shares[#shares + 1] = v first = false end end, Send = function() end }
 util = { AddNetworkString = function() end }
 TOOL = {}
 dofile("lua/weapons/gmod_tool/stools/smarter_suspension.lua")
@@ -154,16 +156,42 @@ for _, w in ipairs(ws) do
 end
 b.GetCreator = function() end
 local t = tool(b)
+SS.TailorTries = 60
+math.randomseed(5)
 ok(t:SSOptimize() == true and #t.SSList == #ws and not t.SSGen, "built vehicle: its wheels are picked up from the baseplate alone")
 local ticks = 0
-while #queue > 0 do ticks = ticks + 1 table.remove(queue, 1)() end
+while #queue > 0 do ticks, now = ticks + 1, now + 0.015 table.remove(queue, 1)() end
 ok(ticks > 5, "the tries are spread over ticks: " .. ticks)
 local all = table.concat(cmds, "\n")
-ok(all:find('smarter_suspension_firmness "%d+"') and all:find('smarter_suspension_wheel_ratio "0"', 1, true)
-	and all:find('smarter_suspension_manual ""', 1, true), "the menu receives the result: " .. all:gsub("\n", "; "))
+ok(all:find('smarter_suspension_wheel_ratio "0"', 1, true) == nil and all:find('smarter_suspension_manual ""', 1, true) and all:find('smarter_suspension_use_optimized "1"', 1, true)
+	and not all:find("firmness", 1, true), "it is switched on, hand-set springs are closed and the player's Firmness stays: " .. all:gsub("\n", "; "))
 local said = table.concat(notes, "\n")
-ok(not t.SSTuning and said:find("Working out a suspension", 1, true) and (said:find("has its own suspension now", 1, true) or said:find("Optimized for a steady gun: Firmness", 1, true)),
-	"and the player is told: " .. said)
+ok(said:find("Test driving suspensions", 1, true) and said:find("Optimized: rough ground shakes it %d+%% less than ordinary springs"), "and the player is told: " .. said)
+ok(#shares > 5 and shares[#shares] == -1, "the screen is told how far it is, and when it ends")
+for i = 2, #shares - 1 do ok(shares[i] >= shares[i - 1] and shares[i] <= 1, "progress goes forward") end
+local p = SS.Plan(b, ws, { advanced = 0, firmness = 50, axles = 1 })
+ok(p.tailored and #p.warnings == 0, "what Build makes now is that suspension")
+
+-- a second press takes the best so far, also from another tool gun of the same player; two players' searches share the time
+SS.ForgetTailor(b) SS.TailorTries, cmds, notes, shares = 100000, {}, {}, {}
+local b2, ws2 = FLEET[3][2], FLEET[3][3]
+for _, w in ipairs(ws2) do w.GetCreator = function() end end b2.GetCreator = function() end
+local one, two = tool(b), tool(b2)
+one.SSList, two.SSList = ws, ws2
+ok(one:SSOptimize() and two:SSOptimize() and #queue == 2, "two players search at once")
+for _ = 1, 60 do now = now + 0.015 table.remove(queue, 1)() end
+ok(#queue == 2, "both are still at it")
+now = now + 1
+local again = tool(b2) again.GetOwner = one.GetOwner again.SSList = ws2
+ok(again:SSOptimize() == true and #queue == 2, "a second press starts no second search")
+local left = 0
+while #queue > 0 and left < 20000 do left, now = left + 1, now + 0.015 table.remove(queue, 1)() if #queue == 1 then break end end
+said = table.concat(notes, "\n")
+ok(#queue == 1 and said:find("Taking the best suspension found so far", 1, true) and (said:find("Optimized", 1, true) or said:find("Ordinary springs suit", 1, true)), "it ends with the best so far: " .. said)
+two.GetOwner().gone = true
+IsValid = function(x) return x ~= nil and x ~= false and x ~= noop and not (type(x) == "table" and (rawget(x, "removed") or rawget(x, "gone"))) end
+while #queue > 0 and left < 20000 do left = left + 1 table.remove(queue, 1)() end
+ok(#queue == 0, "a search ends when its player leaves")
 
 print(("any vehicle: %d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

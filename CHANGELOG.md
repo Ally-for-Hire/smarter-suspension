@@ -3,16 +3,21 @@
 ## Unreleased
 
 - **A suspension worked out for your vehicle alone.** Optimize suspension for baseplate now goes on to work out where every
-  rope and spring ends, how stiff and how damped each one is, and the preload, by test driving some hundreds of layouts in
-  a model of your vehicle (forwards and in reverse). On a dedicated server, over the same rough course, four vehicles with
-  their own wheels at their own weight turned their hulls 23.0, 9.1, 11.7 and 14.4 degrees a second, against 41.5, 13.9,
-  16.9 and 13.7 with the suspension their builder had made. The last has very small wheels and varies: other runs gave 23.3,
-  and in one it got stuck on the obstacles.
+  rope and spring ends, how stiff and how damped each one is, and the preload, by test driving hundreds of layouts in a model of
+  your vehicle, forwards and in reverse. It takes a few minutes while you play on. Press it again to take the best one so far, or
+  later to go on from there. On a dedicated server four player-built vehicles shook 15 to 35% less over bumps than on ordinary
+  springs at Firmness 50, and hulls on wheels the tool makes 34 to 43% less, at up to 20% less speed over the bumps.
+- **Firmness and Steady in reverse choose afterwards,** without another search. Every position is another suspension that passed the
+  test drive, and the figures under the sliders say how far the hull leans and how much it shakes. Firmer never leans more. A dupe or
+  save keeps them all.
+- **Up to 2.6 times the damping, for ordinary springs too.** The limit past which a spring or damper shakes the vehicle apart is now
+  exact instead of a rule of thumb (player guide, Limits).
 - **Optimize may change wheel weight** (new tick box, off): off, your wheels keep the weight you gave them. Before, Optimize
   could set the Wheel mass slider without asking.
-- **Mostly drives forward** (new tick box, off): lets the wheels lean back as they rise. Steadier forwards, rougher in reverse.
-- **Wheels the tool makes:** Optimize also chooses how many a side and how far apart. On thin baseplates the automatic wheels
-  are bigger: the old ones got stuck on low obstacles. On the same four hulls they turned the hull 12.4 to 13.7 degrees a second.
+- **Wheels the tool makes** get their weight from the search too. Wheels per side, Track length and Wheel size stay as you set them; on
+  automatic Optimize takes five a side. On thin baseplates the automatic wheels are bigger: the old ones got stuck on low obstacles.
+- **The warning about very light wheels is gone.** It was wrong: on a dedicated server 25 kg wheels under a 3000 kg hull did not chatter.
+  They shook it 5 to 22% more over bumps than 50 kg ones, depending on the damping.
 - **Wheels no longer hit each other after changing the wheel type.** Going from linked sides to Remove and back to separate wheels left
   the wheels colliding, and going from Car to Tank and back left them grinding on the hull: the game turns collisions back on when
   a bearing or link is removed, and the tool took the old no-collide for a working one. Neighbouring wheels are also no-collided from

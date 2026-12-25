@@ -515,12 +515,15 @@ def timeline(case, step):
     return out
 
 
-def save_gif(frames, durations, path, colors=128):
-    # one shared palette for every frame (no colour flicker), built from a spread of frames
+def save_gif(frames, durations, path, colors=128, keep=()):
+    # one shared palette for every frame (no colour flicker), built from a spread of frames; keep: colours too thin to win a place in it
     picks = frames[:: max(1, len(frames) // 8)][:8]
     sheet = Image.new("RGB", (frames[0].width, frames[0].height * len(picks)))
     for i, f in enumerate(picks):
         sheet.paste(f, (0, i * f.height))
+    for i, k in enumerate(keep):
+        for j in range(4):  # and their darker steps, for the edges
+            sheet.paste(mix(k, BG0, j * 0.22), (j * 90, i * 60, j * 90 + 90, i * 60 + 60))
     pal = sheet.quantize(colors=colors, method=Image.Quantize.MEDIANCUT)
     q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -573,6 +576,79 @@ def compare_gif(fonts, path, cases, names):
         frames.append(c.render(bloom=0.16))
         durs.append(ms)
     save_gif(frames, durs, path)
+
+
+def ride_gif(fonts, path, rec):
+    """The same vehicle over the same bumps on ordinary and on optimized springs, side by side. Every position is a recording
+    from a dedicated server (tools/ride_recording.json), drawn at true scale. Only the turning of the spokes is not recorded."""
+    W, H, PW, PH, TOP, CH = 1280, 500, 610, 206, 92, 130
+    tick, ground, R = rec["tick"], rec["ground"], rec["radius"]
+    zoom = PW / 372.0  # pixels a unit
+    n = min(len(r["frames"]) for r in rec["rides"])
+    limit = 5 * math.ceil(max(abs(f[2]) for r in rec["rides"] for f in r["frames"][:n]) / 5)
+    colors = ((255, 104, 24), AMBER)
+
+    def height(y):
+        i = (y - ground["from"]) / ground["step"]
+        k = int(math.floor(i))
+        z = ground["z"]
+        if k < 0 or k + 1 >= len(z):
+            return z[0 if k < 0 else -1]
+        return z[k] + (z[k + 1] - z[k]) * (i - k)
+
+    floor = min(ground["z"])
+    cx0, cx1, cy = 74, W - 26, TOP + PH + 34 + CH / 2
+    frames, durs = [], []
+    t, step = 0.0, 0.045
+    while t / tick < n - 1:
+        i = int(t / tick)
+        c = Canvas(W, H, fonts, ss=2)
+        c.text((W / 2, 14), rec["title"], 26, AMBER, anchor="ma", glow=True)
+        for j, r in enumerate(rec["rides"]):
+            X, f = 20 + j * (PW + 20), r["frames"][i]
+            y, z, pitch, wheels = f
+            c.text((X + 4, 58), r["name"], 24, colors[j], glow=j == 1)
+            c.text((X + PW - 4, 60), "HULL TURNS %.0f DEG/S" % r["rate"], 20, colors[j], anchor="ra")
+            c.box(X, TOP, X + PW, TOP + PH, r=6, outline=AMBER_DARK, width=1, fill=None)
+            gy = TOP + PH - 34
+            sx = lambda u: X + PW / 2 + (u - y) * zoom
+            sz = lambda v: gy - (v - floor) * zoom
+            road = [(X + 2 + q * 4, sz(height(y + (2 + q * 4 - PW / 2) / zoom))) for q in range(int((PW - 4) / 4) + 1)]
+            c.poly(road + [(X + PW - 2, TOP + PH - 2), (X + 2, TOP + PH - 2)], AMBER_DARK, 1, fill=(30, 24, 9))
+            c.line(road, AMBER, 2, glow=True)
+            a = math.radians(pitch)
+            ca, sa = math.cos(a), math.sin(a)
+            turn = lambda u, v: (sx(y + u * ca - v * sa), sz(z + u * sa + v * ca))
+            h = rec["hull"]
+            # where the hull points: a gun fixed to it swings like this
+            c.line([turn(h[1], 0), turn(h[1] + (PW / 2 - 8) / zoom - h[1], 0)], mix(BOX, colors[j], 0.55), 1.4)
+            end = turn((PW / 2 - 10) / zoom, 0)
+            c.circle(end[0], max(TOP + 8, min(TOP + PH - 8, end[1])), 5, colors[j], 2, fill=colors[j])
+            for dy, dz in wheels:
+                wx, wz = sx(y + dy), sz(z + dz)
+                c.circle(wx, wz, R * zoom, colors[j], 2.4, fill=BOX, glow=True)
+                spin = (y + dy) / R
+                for q in range(3):
+                    b = spin + q * 2.094
+                    c.line([(wx, wz), (wx + math.cos(b) * R * zoom * 0.72, wz + math.sin(b) * R * zoom * 0.72)], AMBER_DIM, 1.6)
+            c.poly([turn(h[0], h[2]), turn(h[1], h[2]), turn(h[1], h[3]), turn(h[0], h[3])], colors[j], 2.2, fill=(44, 35, 11))
+            c.text((X + PW / 2, TOP + PH - 7), "WHEELS IN THE AIR %d%% OF THE WAY" % r["air"], 17, colors[j], anchor="mb")
+        # both hulls' pitch so far, on one scale
+        c.text((26, TOP + PH + 10), "HOW FAR EACH HULL TIPS, NOSE UP OR DOWN", 17, MENU_TXT)
+        c.box(20, TOP + PH + 34, W - 20, TOP + PH + 34 + CH, r=6, outline=AMBER_DARK, width=1, fill=None)
+        c.line([(cx0, cy), (cx1, cy)], AMBER_DARK, 1)
+        for v in (limit, -limit):
+            c.text((cx0 - 10, cy - v / limit * (CH / 2 - 14)), "%+d\u00b0" % v, 16, MENU_TXT, anchor="rm")
+        for j, r in enumerate(rec["rides"]):
+            pts = [(cx0 + (cx1 - cx0) * q / (n - 1), cy - r["frames"][q][2] / limit * (CH / 2 - 14)) for q in range(0, i + 1, 2)]
+            if len(pts) > 1:
+                c.line(pts, colors[j], 2.8 if j else 2.2, glow=j == 1)
+        c.text((W / 2, H - 8), rec["foot"], 16, MENU_TXT, anchor="mb")
+        frames.append(c.render(bloom=0.16))
+        durs.append(40 if len(frames) % 2 else 50)
+        t += step
+    durs[-1] = 1200
+    save_gif(frames, durs, path, keep=colors)
 
 
 def banner_gif(fonts, path, case):
@@ -633,6 +709,8 @@ def main():
     compare_gif(a.fonts, os.path.join(img, "compare.gif"), [soft, medium, firm], ["SOFT", "DEFAULT", "FIRM"])
     preview_gif(a.fonts, os.path.join(img, "weird-wheels.gif"), weird, only=1,
                 foot="BIG WHEELS, CLOSE TOGETHER, WEIGHT UP HIGH")
+    with open(os.path.join(ROOT, "tools", "ride_recording.json")) as f:
+        ride_gif(a.fonts, os.path.join(img, "ride.gif"), json.load(f))
 
 
 if __name__ == "__main__":

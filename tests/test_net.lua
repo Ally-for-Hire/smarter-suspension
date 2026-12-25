@@ -47,7 +47,7 @@ local view = {
 	links = { { 1, 2 }, { 3, 4 } },
 	gen = { n = 2, d = 36.5, w = 12, height = 22, gap = -4, row = 170, ground = -42, x0 = -100, x1 = 100, y0 = -50, y1 = 50, match = 0.684, nextGain = 0.175,
 		z0 = -20, z1 = 20, model = "models/props_phx/normal_tire.mdl" },
-	mu = 1.337,
+	mu = 1.337, feel = { 12.4, 17.5, 1.8, 1.2, 1.8, 31.5 }, kept = false, weighs = true,
 	stations = {},
 }
 for i = 1, 4 do

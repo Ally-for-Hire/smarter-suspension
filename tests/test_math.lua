@@ -125,8 +125,8 @@ do
 	local Ir2, Ip2 = plate(2200)
 	local q2 = M.stepCheck(rigSt(150000, 4092), xs, ys, wms, 2200, Ir2, Ip2, dt)
 	local q3 = M.stepCheck(rigSt(130000, 4092), xs, ys, wms, 1100, Ir1, Ip1, dt)
-	truthy(q1 > M.STEP_Q and m1 == "roll", ("1100 kg at 150000 is past the limit, in roll: Q %.2f"):format(q1))
-	truthy(q2 <= M.STEP_Q, ("2200 kg at 150000 is inside it: Q %.2f"):format(q2))
+	truthy(q1 > 4 and m1 == "roll", ("1100 kg at 150000 is past what a step can follow, in roll: Q %.2f"):format(q1))
+	truthy(q2 < 4, ("2200 kg at 150000 is under it: Q %.2f"):format(q2))
 	truthy(q3 > M.STEP_Q, ("1100 kg at 130000 (steady natively, Q %.2f) is still past the safety margin"):format(q3))
 	local sk, sd = M.stabilize(rigSt(150000, 4092), xs, ys, wms, 1100, Ir1, Ip1, dt)
 	local st = rigSt(150000 * sk, 4092 * sd)
@@ -136,7 +136,9 @@ do
 	truthy(hk < 1 and M.stepCheck(rigSt(600000 * hk, 4092 * hd), xs, ys, wms, 1100, Ir1, Ip1, dt) <= M.STEP_Q + 1e-6,
 		("stabilize: springs alone past the margin are softened too (sk %.2f)"):format(hk))
 	local ok1, ok2 = M.stabilize(rigSt(150000, 4092), xs, ys, wms, 2200, Ir2, Ip2, dt)
-	truthy(ok1 == 1 and ok2 == 1, "stabilize leaves a stable build alone")
+	truthy(ok1 == 1 and ok2 > 0.85, ("stabilize only takes the safety margin from a build that was steady (%.2f)"):format(ok2))
+	ok1, ok2 = M.stabilize(rigSt(120000, 3500), xs, ys, wms, 2200, Ir2, Ip2, dt)
+	truthy(ok1 == 1 and ok2 == 1, "stabilize leaves a build inside the margin alone")
 end
 
 print(("%d checks, %d failures"):format(checks, failures))

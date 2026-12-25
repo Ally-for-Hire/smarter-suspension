@@ -454,7 +454,7 @@ function M.example(plan, cfg)
 		overrideDamping = cfg.override_damping, overridePreload = -1 })
 	local veh = { mass = mass, h = 10, radius = 20, wheelMass = 600, stations = {}, example = true,
 		hull = { x0 = -86, x1 = 86, y0 = -40, y1 = 40, z0 = -8, z1 = 16 } }
-	local cmax = 0.62 * 100 * 66
+	local cmax = 3400 -- what one physics step can follow on this tank (SSMath.stepCheck)
 	for i = 1, 6 do
 		local s = p.stations[i]
 		local c = s.damping

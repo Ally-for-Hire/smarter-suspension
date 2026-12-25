@@ -29,16 +29,16 @@ shown. A plain right click uses wheels the player already placed.
 
 - **Two clicks to a level, damped suspension**, with the player's own wheels or wheels the tool makes.
 - **A live preview** of the vehicle going over a bump, through a hard turn and into a hard stop, on the settings being dragged.
-- **Three sliders for a new player**, and every setting behind one tick box for an expert.
-- **A suspension worked out for one vehicle.** One button searches several hundred layouts for the one that keeps the
-  hull and its gun steadiest over rough ground.
+- **A few sliders for a new player**, and every setting behind one tick box for an expert.
+- **A suspension worked out for one vehicle.** One button test drives several hundred layouts and keeps the good
+  ones. Firmness and Steady in reverse then choose between them, without another search.
 - **Plain game constraints.** Nothing keeps running on the server after a build. With the player's own wheels, a finished vehicle
   also works on servers without the tool.
 - **English, Spanish, Russian and Simplified Chinese.**
 
 <p align="center">
-  <img src="docs/images/compare.gif" alt="The same tank on soft, default and firm settings, over a bump, in a hard turn and in a hard stop" width="100%"><br>
-  <sub>Soft, default and firm on the same tank, drawn from the tool's own motion model with the vertical motion enlarged.</sub>
+  <img src="docs/images/ride.gif" alt="The same baseplate over the same bumps: on ordinary springs it leaves the ground, on the optimized suspension the hull stays level while the wheels follow the bumps" width="100%"><br>
+  <sub>Recorded in the game: one 1200 kg baseplate on ordinary springs and on the suspension the tool worked out for it.</sub>
 </p>
 
 ## How it works
@@ -51,27 +51,33 @@ flowchart LR
 - **Springs come from the vehicle.** Each wheel's load is solved from the total weight and the balance point. Stiffness
   comes from how far the hull may lean in a hard turn, and preload keeps the hull at the height it was built.
 - **The physics step is a hard limit.** The game's engine moves in steps of about 15 ms, and a spring or damper too strong for
-  one step shakes the vehicle apart. The tool works out that limit and stays under it.
+  one step shakes the vehicle apart. The tool knows that limit exactly, proved for any number of wheels and matched by the game to
+  three digits, so it can use 2.6 times the damping it used to and still stay under it.
 - **The search drives before it builds.** A simulator written in plain Lua runs each layout over bumps, obstacles and hills,
   forwards and in reverse. Layouts that would shake, collapse, lean far or fall over are thrown out.
-- **The simulator is checked against the game.** Over 73 recorded runs on a dedicated server it put two suspensions in the right
-  order 88% of the time. It reads the hull's rotation about a quarter low.
+- **The simulator is checked against the game.** Over 778 recorded drives of four vehicles on a dedicated server its
+  figure for the hull's rotation followed the real one with a correlation of 0.95, within 1% on average and 15% off per drive.
 - **Big builds do not freeze the server.** Building and searching are spread over many ticks, each with a small time budget.
 
 ### Measured in the game
 
-Four player-built vehicles, driven over the same rough course on a dedicated server at 350 units/s. The number is how fast the hull
-rotates, in degrees per second (root mean square): lower is steadier.
+Four player-built vehicles, driven over rows of bumps 8 to 40 units high on gm_genesis, on a dedicated server, at up to 300 units/s
+and Firmness 50. The number is how fast the hull rotates, in degrees per second (root mean square), on the eight rows that every
+version got over: lower is steadier.
 
-| Vehicle | Its builder's suspension | Tool, same wheels | Tool, its own wheels |
-| --- | --- | --- | --- |
-| 1 | 41.5 | 23.0 | **12.4** |
-| 2 | 13.9 | **9.1** | 13.7 |
-| 3 | 16.9 | **11.7** | 13.5 |
-| 4 | **13.7** | 14.4 to 23.3 | **13.7** |
+| Vehicle | As its player saved it | Ordinary springs | **Optimized** | Wheels the tool makes | **The same, optimized** |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 19.7 | 25.8 | **19.2** | 52.3 | **29.6** |
+| 2 | 41.4 | 50.3 | **38.3** | 44.6 | **29.4** |
+| 3 | 31.0 | 36.0 | **23.5** | 58.4 | **37.6** |
+| 4 | **29.2** | 35.1 | 30.5 | 58.5 | **35.8** |
+| Rows passed, of 48 | 42 | 46 | 45 | 32 | 39 |
 
-Vehicle 4 has very small wheels on a suspension its builder tuned by hand. With those wheels the tool does not beat it, and in one run
-it got stuck on the obstacles.
+The calm costs some pace: optimized vehicles crossed the bumps up to 20% slower than on ordinary springs. Vehicle 4 stands on very
+small wheels, and there the suspension its player saved is still a little better.
+
+Six old tanks with heavy guns on an axis gave a result on the same map, gun forward and gun sideways. Four shook 20 to 46% less
+once optimized; two gained nothing.
 
 ## Tests
 

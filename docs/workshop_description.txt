@@ -10,6 +10,10 @@ No more placing elastics one wheel at a time, guessing constants, and watching t
 Wheels picked, E + right click, and the tank drives off level:
 [img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/ingame.gif[/img]
 
+[h2]One button, worked out for your vehicle alone[/h2]
+Press Optimize suspension for baseplate and keep playing. For a few minutes the tool test drives hundreds of suspensions on a model of your vehicle, and works out where every rope and spring goes, how stiff and how damped. Then drag Firmness or Steady in reverse: every position is another suspension that passed the same test drive. Recorded on a server, the same baseplate over the same bumps:
+[img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/ride.gif[/img]
+
 [h2]Why it rides better[/h2]
 [list]
 [*][b]It makes the wheels.[/b] Track length, wheels per side, wheel size and hull height, or leave them at 0 and it works them out from your hull. The wheels are Make Spherical-style spheres (cheap, smooth physics) ready for Tank Track Tool tracks, spaced to turn like a real track.
@@ -19,7 +23,6 @@ Wheels picked, E + right click, and the tank drives off level:
 [*][b]Ready for heavy, old-school physical tanks.[/b] A physical turret counts at the middle of its swing, so the hull sits level whichever way it points. Wheels axled to side plates or old arms are freed onto the new springs. One GMod Elastic tops out at 50000 of stiffness, so heavy wheels get several springs side by side and really are as firm as the HUD says.
 [*][b]It holds your ride height.[/b] Springs are preloaded, so the hull sits level where you built it instead of sagging.
 [*][b]Built to stay stable.[/b] Damping and stiffness stay below the point where Source physics starts jittering light wheels or a light hull, and the tool tells you when it had to hold back.
-[*][b]One button for the best settings.[/b] Optimize suspension for baseplate drives a model of your vehicle over rough ground and works out where every rope and spring goes, how stiff and how damped, for that vehicle alone.
 [*][b]Weight off centre, baseplate at an angle?[/b] It balances every wheel's load and lines the suspension up with the wheels.
 [*][b]A few sliders.[/b] Firmness, Ride height and Travel angle, plus the wheels it makes. Tick [i]Show every setting[/i] and open just the settings you want (frequency, damping, bump stops and more): the rest stays automatic. Hover any setting for what it does.
 [/list]
