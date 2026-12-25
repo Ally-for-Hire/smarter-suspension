@@ -468,6 +468,7 @@ The HUD shows only problems you need to fix. What the tool worked around by itse
 | "Can flip sideways (or end over end) at ... g" | The weight sits high for how far out the wheels reach. Set the wheels wider or carry weight lower; stiffer springs barely help |
 | Hull sits lower than built | Something heavy was added after building. Rebuild (E + right click again) |
 | Wheels shake | Lower the damping ratio, or make the wheels heavier (Wheel mass slider about 2) |
+| Wheels are on a plain Axis | Nothing to remove first: Build takes the Axis off the hull and hangs the wheel on its suspension. Keep the wheel weight normal; very light wheels are only needed to make an Axis give |
 | Hull is light but sags anyway | Parented props weigh nothing physically; welded ones do. The HUD shows the mass it read |
 | "Your prop limit has no room for ... more wheels" | The server's prop limit is reached. Remove some props, or use fewer wheels (Wheels per side) |
 | Generated wheels point the wrong way along the hull | The rows run along the hull's longer side. Open Front direction (advanced) and swap the axes |

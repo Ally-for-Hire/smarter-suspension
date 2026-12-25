@@ -79,6 +79,10 @@ small wheels, and there the suspension its player saved is still a little better
 Six old tanks with heavy guns on an axis gave a result on the same map, gun forward and gun sideways. Four shook 20 to 46% less
 once optimized; two gained nothing.
 
+Against a plain Axis on each wheel, on eight of the rows, two light hulls shook 42 to 51% less once optimized and two heavy old tanks
+15 to 19% less. Very light wheels do soften an Axis, but only where it also leans: at 1/64 of the weight they carry, three of four hulls
+leaned 7 to 10 degrees in a hard turn and got stuck on some rows.
+
 ## Tests
 
 Every push runs the offline tests on GitHub, and a release cannot reach the Steam Workshop unless they pass. They cover the
