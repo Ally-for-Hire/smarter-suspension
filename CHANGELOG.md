@@ -10,6 +10,9 @@
 - **Firmness and Steady in reverse choose afterwards,** without another search. Every position is another suspension that passed the
   test drive, and the figures under the sliders say how far the hull leans and how much it shakes. Firmer never leans more. A dupe or
   save keeps them all.
+- **As level as a plain Axis on flat ground, and calmer off it.** With the new tick box *Stand still on flat ground* (on), an optimized hull
+  hardly moves until a turn or stop is hard enough, while each wheel still gives way to a bump. On a dedicated server four vehicles
+  of 500 to 3000 kg tipped 0.03 degrees at most driving straight, and over bumps shook 25 to 43% less than on an Axis.
 - **Up to 2.6 times the damping, for ordinary springs too.** The limit past which a spring or damper shakes the vehicle apart is now
   exact instead of a rule of thumb (player guide, Limits).
 - **Optimize may change wheel weight** (new tick box, off): off, your wheels keep the weight you gave them. Before, Optimize
@@ -20,8 +23,10 @@
   They shook it 5 to 22% more over bumps than 50 kg ones, depending on the damping.
 - **Wheels no longer hit each other after changing the wheel type.** Going from linked sides to Remove and back to separate wheels left
   the wheels colliding, and going from Car to Tank and back left them grinding on the hull: the game turns collisions back on when
-  a bearing or link is removed, and the tool took the old no-collide for a working one. Neighbouring wheels are also no-collided from
-  further apart, since rough ground can bring them together.
+  a bearing or link is removed, and the tool took the old no-collide for a working one.
+- **No-collide costs no constraints any more.** The build sets the wheels to no-collide all, like a right click with the stock No Collide
+  tool, instead of a constraint for every pair of neighbours: 8 fewer on a tank with ten wheels. Such wheels also pass through props, so
+  turn No-collide off to drive on ramps or bridges made of props. Undo gives the wheels their collisions back.
 - **The front is where the guns point.** On a vehicle with ACF guns the yellow arrow follows them. Flip front direction still
   turns it round.
 

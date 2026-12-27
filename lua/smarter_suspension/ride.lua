@@ -36,7 +36,8 @@ function R.course(c, lane, r)
 	return out, n, raw
 end
 -- v: mass, Ip, Ir, react, wheels = { { x, y, z (from the centre of mass: forward, right, up), r, m, a = { A1, A2 } rope ends,
--- e = { { a = end, k, c, p (natural length minus built length) } } } }: one spring a wheel. Each wheel swings on the circle its two ropes allow.
+-- e = { { a = end, k, c, p (natural length minus built length), stop } } } }: one spring a wheel. Each wheel swings on the circle its two
+-- ropes allow. stop = { k, c, p (built length minus natural length) }: a second spring between the same ends that only pulls.
 function R.prepare(v)
 	for _, w in ipairs(v.wheels) do
 		local A, B = w.a[1], w.a[2]
@@ -53,6 +54,7 @@ function R.prepare(v)
 		for _, e in ipairs(w.e) do e.n = sqrt((e.a[1] - w.x) ^ 2 + (e.a[2] - w.y) ^ 2 + (e.a[3] - w.z) ^ 2) + e.p end
 		local e = w.e[1]
 		w.E = { x = e.a[1], y = e.a[2], z = e.a[3], n = e.n, k = e.k, c = e.c }
+		if e.stop then w.E.ks, w.E.cs, w.E.ns = e.stop.k, e.stop.c, e.n - e.p - e.stop.p end
 	end
 end
 function R.run(v, course, speed, opt)
@@ -92,6 +94,7 @@ function R.run(v, course, speed, opt)
 				local dx, dy, dz = E.x - px, E.y - py, E.z - pz local l = sqrt(dx * dx + dy * dy + dz * dz)
 				local along = (dx * tx + dy * ty + dz * tz) / l
 				local S = (E.k * (E.n - l) + E.c * along * sp) * along
+				if E.ks and l > E.ns then S = S - (E.ks * (l - E.ns) - E.cs * along * sp) * along end
 				local ah = az + w.x * ath + w.y * aph -- the hull's own acceleration here, a moment ago
 				local q = (y + px + vy * dt) / R.STEP local ia = floor(q) -- the ground it meets at the end of this step
 				local e0, e1 = ground[i][ia] or 0, ground[i][ia + 1] or 0 local e = e0 + (e1 - e0) * (q - ia)

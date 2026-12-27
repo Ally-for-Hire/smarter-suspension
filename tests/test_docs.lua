@@ -26,8 +26,8 @@ for _, path in ipairs(lua) do
 	code[path] = read(path)
 	bytes = bytes + #code[path]
 end
-ok(bytes < 500 * 1024, "the shipped Lua is " .. bytes .. " bytes, not under 500 KB") -- as Windows counts them
-for _, page in ipairs(PAGES) do ok(page[2]:find("under 500 KB", 1, true), page[1] .. " says 'under 500 KB'") end
+ok(bytes < 550 * 1024, "the shipped Lua is " .. bytes .. " bytes, not under 550 KB") -- as Windows counts them
+for _, page in ipairs(PAGES) do ok(page[2]:find("under 550 KB", 1, true), page[1] .. " says 'under 550 KB'") end
 
 -- server limits quoted on the pages
 local all = {}

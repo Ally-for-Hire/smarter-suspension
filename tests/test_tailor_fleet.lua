@@ -24,7 +24,7 @@ local function carries(p, name)
 	local W, mx, my, off = 0, 0, 0, 0
 	for _, st in ipairs(p.stations) do
 		local d, a = st.springL - st.centerL, pathOf(st, p.up)
-		off = math.max(off, math.abs(st.constant * st.preload * d:Dot(a) / d:Length() / a:Dot(p.up) / st.load - 1))
+		off = math.max(off, math.abs((st.constant * st.preload - (st.stop and st.stop.k * st.stop.p or 0)) * d:Dot(a) / d:Length() / a:Dot(p.up) / st.load - 1))
 		local e = st.centerL - p.comL W, mx, my = W + st.load, mx + st.load * e:Dot(p.forward), my + st.load * e:Dot(p.right)
 	end
 	local all = p.mass * 600

@@ -19,8 +19,8 @@ local function log(fmt, ...) print("SS_AXIS " .. string.format(fmt, ...)) end
 local CASES = {
 	{ name = "bearing_300", kind = "bearing", speed = 300, gap = 100 },
 	{ name = "axis_300", kind = "axis", speed = 300, gap = 100 },
-	-- the real tool build at the generator's spacing (a tenth of a diameter between neighbours), with its wheel-to-wheel
-	-- no-collides, and with them stripped (what the 1-unit touching rule left: no pair no-collided at this gap)
+	-- the real tool build at the generator's spacing (a tenth of a diameter between neighbours), with its wheels on
+	-- no-collide all, and with that taken off again (the wheels can meet)
 	{ name = "tool_gen", kind = "tool", speed = 300, gap = 2.2 * R },
 	{ name = "tool_gen_old", kind = "tool_old", speed = 300, gap = 2.2 * R },
 	-- hand-placed wheels turned a few degrees: ACF-3 drives along the wheel's own axis, the bearing spins it on the hull's
@@ -197,10 +197,7 @@ local function run()
 			for _, w in ipairs(v.wheels) do
 				if v.kind == "bearing" then bearing(v.base, w)
 				elseif v.kind == "tool_old" then
-					for _, con in ipairs(constraint.FindConstraints(w, "NoCollide")) do
-						local other = con.Ent1 == w and con.Ent2 or con.Ent1
-						if other ~= v.base and IsValid(con.Constraint) then con.Constraint:Remove() end
-					end
+					w:SetCollisionGroup(COLLISION_GROUP_NONE)
 				elseif v.kind == "axis" then
 					local c = w:GetPos()
 					constraint.Axis(w, v.base, 0, 0, Vector(0, 0, 0), v.base:WorldToLocal(c + v.base:GetRight() * 10), 0, 0, 0, 1)

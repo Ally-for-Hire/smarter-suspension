@@ -15,7 +15,7 @@ local function backwards(v)
 	local o = { mass = v.mass, Ip = v.Ip, Ir = v.Ir, box = { -v.box[2], -v.box[1], v.box[3], v.box[4] }, wheels = {} }
 	local function turn(p) return { -p[1], p[2], p[3] } end
 	for i, w in ipairs(v.wheels) do local e = w.e[1]
-		o.wheels[i] = { x = -w.x, y = w.y, z = w.z, r = w.r, m = w.m, a = { turn(w.a[1]), turn(w.a[2]) }, e = { { a = turn(e.a), k = e.k, c = e.c, p = e.p } } } end
+		o.wheels[i] = { x = -w.x, y = w.y, z = w.z, r = w.r, m = w.m, a = { turn(w.a[1]), turn(w.a[2]) }, e = { { a = turn(e.a), k = e.k, c = e.c, p = e.p, stop = e.stop } } } end
 	return o
 end
 local function over(v, road) -- how a drive over a road of tall bumps ends: did it fall over, did it get across
@@ -45,7 +45,7 @@ for name, H in pairs(Hs) do
 				sum, mx, my = sum + w.Q, mx + w.Q * w.x, my + w.Q * w.y
 				local A, B = w.a[1], w.a[2]
 				local up, push = R.margin(w)
-				if math.sqrt((A[1] - B[1]) ^ 2 + (A[2] - B[2]) ^ 2 + (A[3] - B[3]) ^ 2) / 2 < 59.9 or up < 30 or push < 2.5 then safe = false end
+				if math.sqrt((A[1] - B[1]) ^ 2 + (A[2] - B[2]) ^ 2 + (A[3] - B[3]) ^ 2) / 2 < 59.9 or not w.e[1].stop and (up < 30 or push < 2.5) then safe = false end
 			end
 			local flat = { lumps = {}, hills = {}, slow = { 1e9, 1e9 }, len = 2500 } R.setcourse(flat, 1, v)
 			local tilt = 0 for _, q in ipairs((R.run(v, flat, 300, {}))) do tilt = math.max(tilt, math.abs(q[1]), math.abs(q[2])) end
@@ -60,6 +60,7 @@ for name, H in pairs(Hs) do
 		end
 		-- the dials: Firmness is a limit on the lean that is kept whenever the vehicle can be that flat, and allowing more lean never
 		-- makes the ride worse; the reverse dial never makes reverse worse
+		local all = choices choices = {} for _, c in ipairs(all) do if (c.P[1].hold or 0) == 0 then choices[#choices + 1] = c end end
 		local flat = 1e9 for _, c in ipairs(choices) do flat = math.min(flat, c.lean) end
 		for q = 0, 10 do local a, b
 			for x = 0, 10 do
@@ -72,6 +73,8 @@ for name, H in pairs(Hs) do
 		for i, P in ipairs({ S.straight(H, 1.4, 1), S.straight(H, 2, 0.7), S.straight(H, 3, 0.45) }) do -- those that keep the search's own limits
 			ok(not S.ride(H, P, {}, { tall = bar, most = most }) or S.pick(choices, plain[i].lean, 0).move <= plain[i].move + 1e-9, name .. ": never rougher than ordinary springs that lean as much") end
 		for _, x in ipairs({ 0 / 0, 1e300, -1e300 }) do ok(S.pick(choices, x, x), name .. ": a silly dial value still picks") end
+		for q = 0, 10 do local c = S.pick(all, q * 0.4, 0.5, false) ok((c.P[1].hold or 0) == 0, name .. ": the box off, no held springs")
+			c = S.pick(all, q * 0.4, 0.5, true) ok((c.P[1].hold or 0) == 0 or c.lean <= 1.25 * math.max(q * 0.4, flat), name .. ": held springs keep to the lean asked for") end
 		seen[#seen + 1] = { H, fig.P }
 	end
 end
@@ -89,12 +92,12 @@ for i = 1, 3 do local a, b = seen[i], seen[i % 3 + 1] ok(a and b and apart(a, b)
 do -- a dupe's record keeps ordinary springs as they are, even firmer or less damped than the search itself goes
 	local M, V = dofile("lua/smarter_suspension/record.lua"), function(x, y, z) return setmetatable({ x = x, y = y, z = z }, { __index = { Dot = function(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end } }) end
 	local P, plain = S.straight(Hs.scout, 5.43, 0.08), {}
-	P[1].f = 0.62
+	P[1].f = 0.62 P[1].hold = 0.55
 	for i = 1, 5 do plain[i] = { rate = 1, back = 1, lean = 1, move = 1 } end
 	local rec = { free = 0, settings = { 0 }, frame = { V(1, 0, 0), V(0, 0, 1), V(0, 1, 0) }, mass = 350, comL = V(0, 0, 0), plain = plain, axles = #P, stations = {}, choices = { { P = P, move = 57.2089 } } }
 	for i, w in ipairs(Hs.scout.wheels) do rec.stations[i] = { centerL = V(w.x, w.y, w.z), radius = w.r, wheelMass = w.m } end
-	local got, why = M.unpack(M.pack(rec, S.KEYS), S.KEYS, S.LEAST, S.MOST, V)
-	local same = got ~= nil for i, p in ipairs(got and got.choices[1].P or {}) do for _, k in ipairs(S.KEYS) do same = same and math.abs(p[k] - P[i][k]) <= 1e-3 * math.max(1, math.abs(P[i][k])) end end
+	local got, why = M.unpack(M.pack(rec, S.KEPT), S.KEPT, S.LEAST, S.MOST, V)
+	local same = got ~= nil for i, p in ipairs(got and got.choices[1].P or {}) do for _, k in ipairs(S.KEPT) do P[i].hold = P[i].hold or 0 same = same and math.abs(p[k] - P[i][k]) <= 1e-3 * math.max(1, math.abs(P[i][k])) end end
 	ok(same, "a dupe keeps ordinary springs as they are: " .. tostring(why))
 	M.round(rec.choices[1]) ok(got and got.choices[1].move == rec.choices[1].move, "and the original goes by the same figures")
 end
@@ -114,6 +117,22 @@ do -- stopping early hands over the best so far
 		local more = S.search(H, { from = { had.P } }, 20)
 		ok(S.rough(S.pick(more, lean, 0.5), 0.5) <= S.rough(had, 0.5) * 1.0001, ("searching again never ends up rougher (%.2f deg)"):format(lean))
 	end
+end
+do -- held springs: still on flat ground until a push beats the squeeze, one constraint more a wheel, refused where the engine showed them failing
+	local H = car(500, { -120, -60, 0, 60, 120 }, 78, -4, 30, 0, 0, 260, 150) H.mwlo = nil
+	for _, w in ipairs(H.wheels) do w.m = 25 end
+	local held, plain = S.build(H, S.held(H, 0.4, 0.5)), S.build(H, S.straight(H, 2, 0.5))
+	local step, _, _, _, n = S.checks(H, held)
+	ok(step <= S.TICK_LIMIT and n == 50, ("ten wheels, held: %d constraints, step %.2f"):format(n, step))
+	local function most(v, g) return math.max(R.lean(v, g, { react = 0 })) end
+	ok(most(held, 0.3) < 0.2 and most(held, 0.3) < most(plain, 0.3) / 2, ("held stands still in a 0.3 g turn: %.2f against %.2f degrees"):format(most(held, 0.3), most(plain, 0.3)))
+	for _, w in ipairs(held.wheels) do local e = w.e[1] ok(math.abs((e.k * e.p - e.stop.k * e.stop.p) / w.Q - 1) < 1e-9, "at rest spring and stop together carry the wheel's load") end
+	for _, w in ipairs(H.wheels) do w.m = 6 end
+	ok(select(2, S.build(H, S.held(H, 0.4, 0.5))) == "wheels too light for held springs", "wheels too light: refused")
+	local big = car(15000, { -105, -52, 0, 52, 105 }, 66, 30, 24, 0, 0, 237, 95) big.mwlo = nil for _, w in ipairs(big.wheels) do w.m = 700 end
+	ok(select(2, S.build(big, S.held(big, 0.4, 0.5))) == "too heavy for held springs", "a 15 t hull: refused")
+	local a, b = { P = { { hold = 0.4 } }, move = 20, back = 20, lean = 0.6 }, { P = { { hold = 0 } }, move = 10, back = 10, lean = 0.5 }
+	ok(S.pick({ a, b }, 0.5, 0, true) == a and S.pick({ a, b }, 0.5, 0) == b and S.pick({ a, b }, 0.3, 0, true) == a and S.pick({ { P = a.P, move = 1, back = 1, lean = 2 }, b }, 0.5, 0, true) == b, "the box picks held springs that are flat enough")
 end
 -- the measured failures must stay refused
 do -- a wall no vehicle gets over: the drive ends early, and says so

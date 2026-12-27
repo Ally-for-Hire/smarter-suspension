@@ -411,7 +411,7 @@ do
 			local u = (st.arms[2] - A):GetNormalized()
 			local r = st.centerL - A
 			local path = u:Cross(r - u * r:Dot(u)):GetNormalized() -- which way the wheel moves on its two ropes
-			local held = st.constant * st.preload * d:Dot(path) / d:Length() / path:Dot(p.up)
+			local held = (st.constant * st.preload - (st.stop and st.stop.k * st.stop.p or 0)) * d:Dot(path) / d:Length() / path:Dot(p.up)
 			ok(math.abs(held / st.load - 1) < 0.02, ("wheel %d carries its load at the height asked for: %.0f of %.0f"):format(i, held, st.load))
 		end
 		ok(set.gen_wheels == 5 and set.gen_length == nil and p.gen.lay.n == 5, "automatic: five a side on the automatic row")

@@ -12,7 +12,7 @@ TOOL.Information = {
 }
 
 TOOL.ClientConVar = {
-	advanced = "0", firmness = "50", axles = "1", wheel_ratio = "0", tune_mass = "0", use_optimized = "1", ride_reverse = "50",
+	advanced = "0", firmness = "50", axles = "1", wheel_ratio = "0", tune_mass = "0", use_optimized = "1", hold_flat = "1", ride_reverse = "50",
 	frequency = "3", damping_ratio = "0.45", equal_stiffness = "0", bias = "0", rdamping = "1",
 	travel_angle = "0", auto_angle = "0", bump_height = "12", ride_offset = "0",
 	arm_length = "1000", spring_length = "100", radius = "0", flip_front = "0", swap_axes = "0", nocollide = "1",
@@ -26,7 +26,7 @@ TOOL.ClientConVar = {
 
 local MODE = "smarter_suspension"
 local SETTINGS = {
-	"advanced", "firmness", "axles", "wheel_ratio", "tune_mass", "use_optimized", "ride_reverse", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
+	"advanced", "firmness", "axles", "wheel_ratio", "tune_mass", "use_optimized", "hold_flat", "ride_reverse", "frequency", "damping_ratio", "bias", "rdamping", "travel_angle", "auto_angle", "bump_height",
 	"ride_offset", "arm_length", "spring_length", "radius", "flip_front", "swap_axes", "nocollide", "up_limit",
 	"cap_com", "droop_limit", "override_constant", "override_damping", "override_preload",
 	"gen_length", "gen_wheels", "gen_diameter", "gen_height", "gen_gap", "gen_row",
@@ -890,6 +890,9 @@ if CLIENT then
 			.. "Afterwards Firmness, Ride height and the wheel settings still work, and a dupe keeps the result.")
 		tip(check(cp, "Use the optimized suspension", "smarter_suspension_use_optimized"),
 			"On: Build uses the suspension Optimize worked out for this vehicle, if it has one. Off: ordinary springs, so you can feel the difference.")
+		tip(check(cp, "Stand still on flat ground", "smarter_suspension_hold_flat"),
+			"Works after Optimize. On: where the vehicle allows it, the hull stands as still on flat ground as on a plain Axis, and the wheels still give way over bumps. "
+			.. "Off: calmer over bumps, and over more of the tallest ones. Very heavy hulls on light wheels ride the same either way.")
 		tip(check(cp, "Optimize may change wheel weight", "smarter_suspension_tune_mass"),
 			"Off: your wheels keep their weight and the tool gets the most out of them. On: Optimize also picks the wheels' weight, which can be the biggest single gain.")
 		tip(button(cp, "Remove suspension from selected wheels", "smarter_suspension_remove"),

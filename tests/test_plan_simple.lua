@@ -295,6 +295,9 @@ local function mk(t, e1, e2, extra)
 	e2.Constraints[#e2.Constraints + 1] = c
 	return c
 end
+COLLISION_GROUP_NONE, COLLISION_GROUP_WORLD = 0, 20 -- 20: "no-collide all", a setting on the prop
+local function grouped(e) local g = 0 e.GetCollisionGroup = function() return g end e.SetCollisionGroup = function(_, x) g = x end return e end
+for _, e in ipairs({ base, unpack(wheels) }) do grouped(e) end
 constraint = {
 	AdvBallsocket = function(e1, e2, _, _, _, _, _, _, xmin, ymin, zmin, xmax, ymax, zmax, _, _, _, rot, nc)
 		return mk("AdvBallsocket", e1, e2, { xmin = xmin, ymin = ymin, zmin = zmin, xmax = xmax, ymax = ymax, zmax = zmax,
@@ -326,9 +329,9 @@ for _, e in ipairs({ base, unpack(wheels) }) do
 	po.Wake = function() end
 end
 -- constraints a build makes: per wheel a bearing, two arm ropes, its springs (stiff wheels get several, each under
--- the phys_spring cap) and any limit ropes; plus the wheel links and the no-collides between wheels that can meet
+-- the phys_spring cap) and any limit ropes; plus the wheel links; no-collide is a setting on the wheels and costs none
 local function expected(p, links)
-	local n = (links or 0) + (p.nocollide and #(p.touching or {}) or 0)
+	local n = links or 0
 	for _, st in ipairs(p.stations) do
 		n = n + 3 + (st.springs or 1) + (st.upLimit and 1 or 0) + (st.droopLimit and 1 or 0)
 	end
@@ -363,29 +366,33 @@ ok(bp.removed == want6 and bp.deferred and #made == 0 and count(isLink) == 0 and
 tick()
 ok(built and #built == want6 and bp.created == want6 and count(isLink) == 4, "rebuild: next tick builds it, links never doubled")
 
--- car wheels: the builder's own steering socket (yaw free) survives, the bearing goes, a no-collide takes its place
+-- car wheels: the builder's own steering socket (yaw free) survives, the bearing goes
 local steer = constraint.AdvBallsocket(wheels[1], base, 0, 0, 0, 0, 0, 0, -0.001, -35, -0.001, 0.001, 35, 0.001, 0, 0, 0, 1, 0)
 bp, made = SS.Build(nil, base, wheels, { axles = 0 })
 tick()
 ok(not steer.removed, "car rebuild keeps the builder's own steering socket")
 ok(count(isBearing) == 0 and count(isLink) == 4, "car rebuild removes the bearings (links are left alone)")
-local function hullNoCollides() return count(function(c) return c.Type == "NoCollide" and (c.Ent1 == base or c.Ent2 == base) and not c.off end) end
-ok(hullNoCollides() == 6, "car: one no-collide per wheel instead of the bearing")
+local function world(list) local n = 0 for _, w in ipairs(list) do if w:GetCollisionGroup() == 20 then n = n + 1 end end return n end
+local function anyNoCollide() return count(function(c) return c.Type == "NoCollide" end) end
+ok(world(wheels) == 6 and anyNoCollide() == 0, "car: every wheel is on no-collide all, without a constraint")
+SS.Build(nil, base, wheels, { axles = 0, nocollide = 0 })
+tick()
+ok(world(wheels) == 0, "no-collide off: the wheels go back to what they were")
 SS.Build(nil, base, wheels, { axles = 0 })
 tick()
-ok(hullNoCollides() == 6, "car rebuild does not stack no-collides")
 -- remove takes only the tool's own constraints
 local removedN = SS.Remove(base, wheels)
 ok(not steer.removed and count(isLink) == 0 and count(function(c) return c.Type == "Rope" or c.Type == "Elastic" end) == 0,
 	("remove: ropes, springs and links gone, own socket kept (%d removed)"):format(removedN))
 
--- touching wheels (95-unit discs 80 apart, as in the native drift test) are no-collided pair by pair
+-- touching wheels (95-unit discs 80 apart, as in the native drift test) get no-collide all, and no constraints for it
 local tbase = ent(1060, Vector(0, 0, 0), 20)
 local tws = {}
 for _, p in ipairs({ { 80, -112 }, { 0, -112 }, { -80, -112 }, { 80, 112 }, { 0, 112 }, { -80, 112 } }) do
 	tws[#tws + 1] = ent(88, Vector(p[1], p[2], -20), 47.5)
 end
 for _, e in ipairs({ tbase, unpack(tws) }) do
+	grouped(e)
 	e.GetAngles = function() return {} end
 	e.SetPos, e.SetAngles = function() end, function() end
 	e:GetPhysicsObject().Wake = function() end
@@ -405,39 +412,23 @@ ok(#tpl.touching == 4 and #SS.Touching({ Vector(0, 0, 0), Vector(100, 0, 0) }, {
 	and #SS.Touching({ Vector(0, 0, 0), Vector(150, 0, 0) }, { 47.5, 47.5 }) == 0,
 	("touching: 4 neighbour pairs, 5 apart counts (can meet), a radius apart is clear (%d)"):format(#tpl.touching))
 settle() -- a quiet server: builds share one budget per tick
-SS.Build(nil, tbase, tws, { axles = 1 })
-ok(ncPairs() == 4, "tank build no-collides the 4 touching pairs")
-SS.Build(nil, tbase, tws, { axles = 1 })
-tick()
-ok(ncPairs() == 4, "a rebuild does not stack wheel no-collides")
-for _, w in ipairs(tws) do w.Constraints = {} end
-tbase.Constraints = {}
-SS.Build(nil, tbase, tws, { axles = 2 })
-ok(ncPairs() == 0, "linked: the links already no-collide every touching pair")
--- a pair keeps its own no-collide through a change of wheel type, and it must still work afterwards
-local function working()
-	local n, seen = 0, {}
-	for _, w in ipairs(tws) do
-		for _, c in pairs(w.Constraints) do if not seen[c] and c.Type == "NoCollide" and not c.off then n = n + 1 end seen[c] = true end
-	end
-	return n
-end
-for _, e in ipairs({ tbase, unpack(tws) }) do e.Constraints = {} end
-settle() SS.Build(nil, tbase, tws, { axles = 1 }) settle()
+SS.Build(nil, tbase, tws, { axles = 1 }) settle()
+ok(ncPairs() == 0 and world(tws) == 6 and tbase:GetCollisionGroup() == 0, "tank: no-collide all on every wheel, not on the hull")
 SS.Build(nil, tbase, tws, { axles = 2 }) settle()
 SS.Remove(tbase, tws)
-ok(ncPairs() == 4 and working() < 4, "control: removing the links switches the pairs' collisions back on")
 SS.Build(nil, tbase, tws, { axles = 1 }) settle()
-ok(ncPairs() == 4 and working() == 4, ("tank, linked, Remove, tank: all 4 pairs no-collided again (%d of %d)"):format(working(), ncPairs()))
+ok(ncPairs() == 0 and world(tws) == 6, "still so after linked wheels, Remove and tank")
 -- next neighbours on one side get room to move; wheels across the hull do not
 local row = { Vector(0, 0, 0), Vector(38, 0, 0), Vector(76, 0, 0), Vector(0, 38, 0) }
 ok(#SS.Touching(row, { 10, 10, 10, 10 }, { 0, 0, 0, 38 }) == 2 and #SS.Touching(row, { 10, 10, 10, 10 }) == 0,
 	"touching: neighbours 1.8 radii apart count, the wheel across the hull does not")
+ok(not hasWarn(SS.Plan(tbase, tws, { nocollide = 0 }), "touch each other"), "no-collide off: wheels their builder set to no-collide all get no warning")
+for _, w in ipairs(tws) do w:SetCollisionGroup(0) end
 local off = SS.Plan(tbase, tws, { nocollide = 0 })
 ok(hasWarn(off, "touch each other"), "no-collide off: touching wheels get a warning")
 
 -- wheel mass ratio: 0 keeps the wheels' masses; 2 gives every wheel half the hull's weight per wheel, and undo restores
-local mbase = ent(1060, Vector(0, 0, 0), 20)
+local mbase = grouped(ent(1060, Vector(0, 0, 0), 20))
 local mws, setTo, stored = {}, {}, {}
 for i, p in ipairs({ { -71, -53 }, { 4, -53 }, { 79, -53 }, { -71, 53 }, { 4, 53 }, { 79, 53 } }) do
 	local w = ent(100 + i, Vector(p[1], p[2], -11), 21)
@@ -475,13 +466,15 @@ ok(SS.Plan(mbase, mws, { advanced = 1, manual = "", wheel_ratio = 2 }).wheelRati
 	"the advanced menu applies it with every dropdown closed")
 for _, w in ipairs(mws) do w.Constraints = {} end
 mbase.Constraints = {}
+for _, w in ipairs(mws) do grouped(w) end
 settle()
 SS.Build(ply, mbase, mws, { wheel_ratio = 2 })
 local allSet = true
 for _, w in ipairs(mws) do allSet = allSet and math.abs((setTo[w] or 0) - share) < 1e-6 and math.abs((stored[w] or 0) - share) < 1e-6 end
 ok(allSet, "ratio 2: the build sets every wheel's mass and stores it for dupes")
-ok(#undoFns == 1, "the build's undo carries a mass restore")
-if undoFns[1] then undoFns[1]() end
+ok(#undoFns == 2 and world(mws) == #mws, "the build's undo carries a mass restore and a no-collide restore")
+for _, fn in ipairs(undoFns) do fn() end
+ok(world(mws) == 0, "undo gives the wheels their collisions back")
 local restored = true
 for i, w in ipairs(mws) do restored = restored and setTo[w] == 100 + i and stored[w] == 100 + i end
 ok(restored, "undo puts every wheel's old mass back")
@@ -490,12 +483,12 @@ duplicator, undo = nil, nil
 
 -- Build pacing: constraint work is spread over ticks against a fixed expected-cost budget shared by every build
 local function rig(n)
-	local b = ent(3000, Vector(0, 0, 0), 20)
+	local b = grouped(ent(3000, Vector(0, 0, 0), 20))
 	local ws = {}
 	for i = 1, n do
 		local side = i <= n / 2 and -1 or 1
 		local k = (i - 1) % (n / 2)
-		ws[i] = ent(100, Vector((n / 2 - 1) * 30 - k * 60, side * 70, -11), 21) -- centred on the hull's weight
+		ws[i] = ent(100, Vector((n / 2 - 1) * 30 - k * 60, side * 70, -11), 21) grouped(ws[i]) -- centred on the hull's weight
 	end
 	for _, e in ipairs({ b, unpack(ws) }) do
 		e.GetAngles = function() return {} end
@@ -518,10 +511,9 @@ for k, fn in pairs(constraint) do real[k] = fn end
 local function charge(c)
 	if c.Type == "Elastic" or (c.Type == "AdvBallsocket" and c.xmin == -180) then return C.posed end
 	if c.Type == "Rope" then return C.rope end
-	if c.Type == "NoCollide" then return C.nocollide end
 	return C.link
 end
-for _, k in ipairs({ "AdvBallsocket", "Rope", "Elastic", "NoCollide" }) do
+for _, k in ipairs({ "AdvBallsocket", "Rope", "Elastic" }) do
 	constraint[k] = function(...)
 		local c = real[k](...)
 		spentAt[tickN] = (spentAt[tickN] or 0) + charge(c)

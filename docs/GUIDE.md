@@ -189,7 +189,10 @@ their own axles, should pick **Car** under **Wheels** in the tool menu: then no 
 | Elastic along the travel axis (1 to 10 side by side) | spring and damper, preloaded to your ride height. One Elastic gives at most 50000 of stiffness however high its constant is set, so a stiffer wheel gets several, each under that |
 | Rope (optional) | bump stop |
 | Rope (optional) | droop limit |
-| NoCollide between wheels that touch (if No-collide is on) | wheels that overlap their neighbours would push each other apart; with a travel angle that push tilts the hull |
+
+With **No-collide** on (the default) the build also sets every wheel to *no-collide all*, as a right click with the stock No Collide tool
+does. It is a setting on the prop, not a constraint, and dupes keep it. The wheels then touch the map and nothing else: not the hull, not
+each other, and **not props either**, so they sink through ramps and bridges made of props. Turn No-collide off for those.
 
 **Wheels** (both menus) picks what holds each wheel's angle:
 
@@ -197,7 +200,7 @@ their own axles, should pick **Car** under **Wheels** in the tool menu: then no 
 | --- | --- |
 | Tank: each wheel spins on its own (default) | the bearing on every wheel |
 | Tank: each side spins together | the bearing, plus one ball socket from each wheel to a **hub wheel** on its side, every rotation locked and movement free: the side turns as one, like a track, while each wheel still rides its own spring. The hub is the middle wheel when a side has an odd count (3 or 5) and the rearmost when even (2 or 4). Drive the hub wheels |
-| Car: no axle bearings | no bearing (a no-collide instead, if that is on): your own steering or axle constraints must hold the wheel upright, or it flops over |
+| Car: no axle bearings | no bearing: your own steering or axle constraints must hold the wheel upright, or it flops over |
 
 Rebuilding replaces what the tool built before, with one exception: the default Tank choice leaves wheel-to-wheel
 links alone, so track links you made yourself survive. To go from linked back to separate wheels, press **Remove
@@ -218,7 +221,7 @@ All settings are in the tool menu, under the motion preview (see [See it move](#
 read: each slider shows what its value will do as you drag it, and every control explains itself when you hover over
 it. Right click any slider to reset it.
 
-**The menu starts simple:** the preview, Build, Optimize with its two boxes, Remove, four ride sliders and the Wheels choice.
+**The menu starts simple:** the preview, Build, Optimize with its three boxes, Remove, four ride sliders and the Wheels choice.
 Everything else is under **Show every setting**.
 
 | Setting | Default | What it does |
@@ -275,7 +278,7 @@ automatic. With every dropdown closed, a build is the same as a simple-menu buil
 | Arm length | 1000 | Length of the invisible locating ropes; shorter swings the wheel in an arc |
 | Spring length | Sized to fit the preload | Length of the spring constraint |
 | Front direction | Found from the wheel layout | Flip front / swap axes, if the arrow on the baseplate is wrong |
-| No-collide | On (also wheels that touch each other) | Turn it off when wheels must touch the hull |
+| No-collide | On: the wheels touch only the map | Turn it off when wheels must touch the hull, or drive on props |
 | **Travel limits** | | |
 | Bump stop | Off | Maximum up travel (one rope per wheel); optionally capped at the hull's mass centre |
 | Droop | Off | Maximum down travel (one rope per wheel) |
@@ -346,6 +349,12 @@ How it is worked out, and why wheel count and size matter:
 - **If ordinary springs are as good, it says so** and sets them for a steady gun instead: it moves Firmness, sets Travel angle to
   10, and keeps the setting where a gun that can turn 10 degrees a second wanders least off its aim. Untick **Use the
   optimized suspension** to feel ordinary springs at any time.
+- **Stand still on flat ground** (on): the hull stays as level on flat ground as on a plain Axis, to a few tenths of a degree, and the
+  wheels still give way over bumps. Each spring is squeezed past the load it carries, against a second spring that only pulls and stops
+  the wheel at its built height, so nothing moves until a push beats the squeeze. That is one constraint more a wheel: 50 for a tank with
+  ten wheels. Off is calmer over bumps for most vehicles and gets over more of the tallest ones (30 to 40 units). No new search is needed:
+  change it, then Build. Optimize leaves these springs out where they do not help: a hull more than 4.5 times as heavy as its wheels,
+  very heavy hulls, or a Firmness they cannot meet. There the box changes nothing.
 - **Your wheels keep their weight** unless you tick **Optimize may change wheel weight**; then Build sets it. Light wheels shake
   the hull least: when it may choose, the search takes wheels of about 2 to 5% of the hull each. A heavier baseplate rides
   better mostly when the wheels are heavy for it. In the tool's model, with 50 kg wheels, hulls of 300, 600, 1200 and 2400 kg
@@ -389,7 +398,7 @@ How it is worked out, and why wheel count and size matter:
   springs. Use heavier wheels or a lower damping ratio. Manual damping overrides are not capped.
 - **Pitches nose-up or nose-down at rest with a travel angle:** the wheels are rubbing on each other. Overlapping
   neighbours push apart, and an angled travel axis turns part of that push into spring load (about 1.2 degrees at 20
-  degrees on 95-unit wheels 80 apart). The tool no-collides touching wheels while No-collide is on and warns when it is
+  degrees on 95-unit wheels 80 apart). With No-collide on the wheels pass through each other; the tool warns when it is
   off. Vertical travel is level either way.
 
 ## Limits
@@ -425,7 +434,7 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 
 ## Server owners
 
-- Lua only (under 500 KB, a third of it translations), no content, no dependencies. After building nothing runs on the server: a suspension is plain
+- Lua only (under 550 KB, a third of it translations), no content, no dependencies. After building nothing runs on the server: a suspension is plain
   stock constraints, counted under each player's constraints for cleanup and undo, and a generated wheel has no
   server-side per-tick code.
 - Generated wheels count toward each player's prop limit (`sbox_maxprops`, admin mods' exemptions included); a

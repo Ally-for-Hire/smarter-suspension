@@ -8,7 +8,7 @@
 --   1 Elastic along the travel axis: the spring and damper, with preload.
 --   (+1 Rope per optional bump stop / droop limit.)
 -- The "axles" setting picks what holds the wheel's angle:
---   0 car: no bearing (a NoCollide instead); the builder's own steering/axle constraints hold the angle.
+--   0 car: no bearing; the builder's own steering/axle constraints hold the angle.
 --   1 tank (default): the bearing above, every wheel spins on its own.
 --   2 linked: the bearing, plus per side one AdvBallsocket with all rotation locked and free movement from each
 --     wheel to a hub wheel (middle wheel if the side has an odd count, rearmost if even), so the whole side spins
@@ -34,7 +34,7 @@ local math_cos, math_sin, math_rad, math_max, math_min, math_abs =
 SS.Defaults = {
 	advanced = 1, firmness = 50, -- callers that pass no mode keep full control; the tool menu starts simple
 	axles = 1, -- 0 car (no bearings), 1 tank (bearings), 2 linked (bearings + each side spins together)
-	wheel_ratio = 0, tune_mass = 0, use_optimized = 1, ride_reverse = 50, -- 0 keeps the wheel masses; > 0 gives every wheel (hull mass / wheel count) / wheel_ratio on build
+	wheel_ratio = 0, tune_mass = 0, use_optimized = 1, hold_flat = 1, ride_reverse = 50, -- 0 keeps the wheel masses; > 0 gives every wheel (hull mass / wheel count) / wheel_ratio on build
 	frequency = 3, damping_ratio = 0.45, mode = 1, bias = 0, rdamping = 1,
 	travel_angle = 0, auto_angle = 0, bump_height = 12, ride_offset = 0,
 	arm_length = 1000, spring_length = 100, radius = 0, flip_front = 0, swap_axes = 0, nocollide = 1,
@@ -250,7 +250,7 @@ end
 -- Every numeric setting comes in through num(). Players type the tool's convars and scripts pass anything, so a value that
 -- is not finite becomes the default and the rest is clamped. Each range holds its menu slider with room to spare.
 local BOUNDS = {
-	advanced = { 0, 1 }, flip_front = { 0, 1 }, swap_axes = { 0, 1 }, nocollide = { 0, 1 }, cap_com = { 0, 1 },
+	advanced = { 0, 1 }, flip_front = { 0, 1 }, swap_axes = { 0, 1 }, nocollide = { 0, 1 }, cap_com = { 0, 1 }, hold_flat = { 0, 1 },
 	auto_angle = { 0, 1 }, axles = { 0, 2 }, mode = { 1, 2 },
 	firmness = { 0, 100 }, ride_offset = { -100, 100 }, travel_angle = { -45, 45 }, wheel_ratio = { 0, 100 },
 	frequency = { 0.1, 20 }, damping_ratio = { 0, 5 }, rdamping = { 0, 10 }, bias = { -1, 1 }, bump_height = { 0, 200 },
@@ -443,14 +443,28 @@ function SS.Align(base, wheels, centersL, radii, fwd, up, right, keepForward)
 	return forward, up, forward:Cross(up)
 end
 
+-- "No-collide all", as a right click of the stock No Collide tool sets it: the prop touches the world and nothing else. It is a setting on
+-- the prop, not a constraint, and dupes keep it.
+local function passesProps(wheel) return wheel.GetCollisionGroup and wheel:GetCollisionGroup() == COLLISION_GROUP_WORLD end
+-- Switches it on, or back to what it was before this tool did.
+local function noCollideAll(wheel, on)
+	if on and not passesProps(wheel) then
+		wheel.SmarterSuspensionGroup = wheel:GetCollisionGroup()
+		wheel:SetCollisionGroup(COLLISION_GROUP_WORLD)
+	elseif not on and wheel.SmarterSuspensionGroup then
+		wheel:SetCollisionGroup(wheel.SmarterSuspensionGroup)
+		wheel.SmarterSuspensionGroup = nil
+	end
+end
+
 -- Wheel pairs close enough to meet, as index pairs { {i, j}, ... }: bounding spheres within the larger wheel's radius
 -- of each other, since travel, flex and steering bring neighbours together while driving.
 -- Touching wheels push each other apart. With vertical travel the arms take that push; with an angled travel axis a
 -- sin(angle) share of it lands on the springs, unloading the front wheels and loading the rear (measured natively, on
 -- 95-unit discs 80 apart at 20 degrees: 1.2 degrees tail-down, level once the wheels were no-collided; selftest
--- ss_drifttest.lua). So the build no-collides them, with room for the wheels to move: over rough ground neighbours came up
--- to one radius closer than built (measured natively). Pairs up to a radius from touching count, and next neighbours on
--- one side (ys: how far each wheel is out to the side) up to two. Pairs further apart get none: each no-collide is an entity.
+-- ss_drifttest.lua). So the build no-collides every wheel (noCollideAll), and with that off it
+-- warns about the pairs that touch. Over rough ground neighbours came up to one radius closer than built (measured natively), so pairs up
+-- to a radius from touching are listed, and next neighbours on one side (ys: how far each wheel is out to the side) up to two.
 function SS.Touching(centers, radii, ys)
 	local out = {}
 	local function apart(i, j) return (centers[i] - centers[j]):Length() end
@@ -702,18 +716,10 @@ function SS.Plan(base, wheels, cfg, opts)
 			note(("%d wheel(s) sit on the centre line and are not linked to either side."):format(loose))
 		end
 	end
-	-- touching wheels (a linked pair with no-collide already has it on its link)
-	local linked = {}
-	if plan.nocollide then
-		for _, l in ipairs(plan.links or {}) do linked[math_min(l[1], l[2]) .. ":" .. math_max(l[1], l[2])] = true end
-	end
-	plan.touching = {}
+	plan.touching = SS.Touching(centersL, radii, ys)
 	local close = 0
-	for _, pr in ipairs(SS.Touching(centersL, radii, ys)) do
-		if not linked[pr[1] .. ":" .. pr[2]] then
-			plan.touching[#plan.touching + 1] = pr
-			if not pr.far then close = close + 1 end
-		end
+	for _, pr in ipairs(plan.touching) do
+		if not pr.far and not (passesProps(list[pr[1]]) or passesProps(list[pr[2]])) then close = close + 1 end
 	end
 	if close > 0 and not plan.nocollide then
 		warn(("%d pair(s) of wheels touch each other: they push apart, and with a travel angle "
@@ -781,7 +787,7 @@ function SS.Plan(base, wheels, cfg, opts)
 		plan.setWheelMass = fit.setsMass
 		for _, st in ipairs(plan.stations) do
 			local t = fit.at[st.wheel]
-			st.arms, st.springL, st.load = t.arms, t.springL, t.load
+			st.arms, st.springL, st.stop, st.load = t.arms, t.springL, t.stop, t.load
 			st.constant, st.damping, st.preload = t.constant, t.damping, t.preload
 			st.springs, st.massShare = SS.SpringCount(t.constant, t.damping), t.load / gravity
 			st.frequency, st.zeta, st.ratio = t.frequency, t.zeta, st.massShare / math_max(st.wheelMass, 1e-6)
@@ -1025,16 +1031,6 @@ local function bearing(plan, st)
 	end)
 end
 
--- No-collides a pair. Returns the new constraint, or nil when the pair already had one: that one is kept, but switched on
--- again, because removing a bearing or a link that also no-collided the pair turns the collisions back on under it
--- (measured natively: Tank linked, Remove, Tank left the wheels hitting each other; Car, Tank, Car hit the hull).
-local function noCollide(a, b)
-	local had = constraint.Find(a, b, "NoCollide", 0, 0)
-	if not IsValid(had) then return constraint.NoCollide(a, b, 0, 0) end
-	had:Input("EnableCollisions") -- the game ignores a second "disable" in a row
-	had:Input("DisableCollisions")
-end
-
 -- Wheel to hub wheel: all rotation locked, movement free. Each wheel keeps its own spring travel but the pair turns
 -- as one, so driving the hub drives the whole side (measured natively: selftest ss_wheeltest.lua). Locked on every
 -- axis, so the creation pose does not matter.
@@ -1111,6 +1107,15 @@ local function spring(plan, st, centerLocal, travelW)
 		return made
 	end)
 end
+-- The stop of a held spring (tailor.lua): made with the wheel moved towards the anchor, so that it pulls at the built height.
+local function stopSpring(plan, st, centerLocal)
+	local base, wheel = plan.base, st.wheel
+	local isW, centerW = wheel:GetPhysicsObject():LocalToWorld(centerLocal), base:LocalToWorld(st.centerL)
+	local towards = (base:LocalToWorld(st.springL) - centerW):GetNormalized()
+	return withPoses(wheel, wheel:GetPos() + (centerW - isW) + towards * st.stop.p, wheel:GetAngles(), base, base:GetPos(), base:GetAngles(), function()
+		return constraint.Elastic(wheel, base, 0, 0, centerLocal, st.springL, st.stop.k, st.stop.c, 0, "cable/cable", 0, true)
+	end)
+end
 
 -- Build pacing. Constraint work is spread over server ticks against a fixed budget of EXPECTED cost (the server's
 -- rate and frame times are not measured): each piece of work has an estimated cost in microseconds, and all builds on
@@ -1122,7 +1127,7 @@ local PACE_BUDGET = 4000 -- expected us of constraint work per tick, every build
 local COST = {
 	posed = 100, -- bearing or spring: freeze and pose both props, build, put them back
 	spring = 45, -- each extra spring made in the same pose (a stiff wheel's springs side by side)
-	rope = 50, link = 50, nocollide = 25, mass = 5,
+	rope = 50, link = 50, mass = 5,
 }
 SS.PaceBudget, SS.PaceCost = PACE_BUDGET, COST
 
@@ -1150,7 +1155,7 @@ local function create(ply, plan, job)
 			if not IsValid(st.wheel) then error("a wheel was removed while building", 0) end
 		end
 	end
-	local oldMasses = job.oldMasses
+	local oldMasses, regrouped = job.oldMasses, {}
 	if plan.wheelRatio > 0 or plan.setWheelMass then
 		for _, st in ipairs(plan.stations) do
 			spend(COST.mass)
@@ -1172,14 +1177,15 @@ local function create(ply, plan, job)
 	for _, st in ipairs(plan.stations) do
 		local wheel = st.wheel
 		-- every piece pays before it runs; a pause may let the props move, so directions are re-read after it
-		spend(plan.axles > 0 and COST.posed or COST.nocollide)
+		spend(plan.axles > 0 and COST.posed or COST.mass)
 		alive()
-		if plan.axles > 0 then
-			keep(bearing(plan, st))
-		elseif plan.nocollide then
-			keep(noCollide(wheel, base)) -- the bearing normally carries the no-collide
+		if passesProps(wheel) ~= plan.nocollide then
+			noCollideAll(wheel, plan.nocollide)
+			if plan.nocollide then regrouped[#regrouped + 1] = wheel end
 		end
+		if plan.axles > 0 then keep(bearing(plan, st)) end
 		local pieces = { { COST.rope, 1 }, { COST.rope, -1 }, { COST.posed + ((st.springs or 1) - 1) * COST.spring, "spring" } }
+		if st.stop then pieces[#pieces + 1] = { COST.posed, "stop" } end
 		if st.upLimit then pieces[#pieces + 1] = { COST.rope, "up" } end
 		if st.droopLimit then pieces[#pieces + 1] = { COST.rope, "droop" } end
 		for _, pc in ipairs(pieces) do
@@ -1191,6 +1197,8 @@ local function create(ply, plan, job)
 			local kind = pc[2]
 			if kind == "spring" then
 				for _, c in ipairs(spring(plan, st, centerLocal, travelW) or {}) do keep(c) end
+			elseif kind == "stop" then
+				keep(stopSpring(plan, st, centerLocal))
 			elseif kind == "up" then
 				keep(rope(base, wheel, centerLocal, centerW - travelW * R, st.upLimit, false, centerW))
 			elseif kind == "droop" then
@@ -1208,13 +1216,6 @@ local function create(ply, plan, job)
 		alive()
 		keep(link(plan.stations[l[1]].wheel, plan.stations[l[2]].wheel, plan.nocollide))
 	end
-	if plan.nocollide then
-		for _, pr in ipairs(plan.touching or {}) do
-			spend(COST.nocollide)
-			alive()
-			keep(noCollide(plan.stations[pr[1]].wheel, plan.stations[pr[2]].wheel))
-		end
-	end
 	if IsValid(ply) then
 		undo.Create("Smarter Suspension")
 		for _, c in ipairs(created) do
@@ -1222,6 +1223,11 @@ local function create(ply, plan, job)
 			ply:AddCleanup("constraints", c)
 		end
 		for _, e in ipairs(job.spawned or {}) do undo.AddEntity(e) end -- generated wheels: one undo takes it all
+		if #regrouped > 0 then
+			undo.AddFunction(function()
+				for _, r in ipairs(regrouped) do if IsValid(r) then noCollideAll(r, false) end end
+			end)
+		end
 		if #oldMasses > 0 then
 			undo.AddFunction(function()
 				for _, om in ipairs(oldMasses) do
@@ -1736,7 +1742,7 @@ local function pickFor(choices, cfg, plain)
 	local function allow(f) most = math_min(most, math_max(SSMotion.targetLean(f), plain and ordinaryAt(plain, f).lean or 0)) end
 	for f = 0, F, 25 do allow(f) end
 	allow(F)
-	return SSTailor.pick(choices, most, num(cfg, "ride_reverse") / 100)
+	return SSTailor.pick(choices, most, num(cfg, "ride_reverse") / 100, num(cfg, "hold_flat") ~= 0)
 end
 
 -- The vehicle as the simulator sees it. own: the wheels' weight is free. offset: how much higher than built the hull should ride.
@@ -1765,7 +1771,7 @@ local function inputsOf(base, plan, own, offset)
 		b[1], b[2], b[3], b[4] = math_min(b[1], x), math_max(b[2], x), math_min(b[3], z), math_max(b[4], math_abs(y))
 	end
 	H.box = b
-	local extra, now = #(plan.links or {}) + #plan.touching, 0
+	local extra, now = #(plan.links or {}), 0
 	for _, st in ipairs(plan.stations) do now = now + 3 + st.springs end
 	return H, extra, now + extra
 end
@@ -1785,7 +1791,7 @@ local function madeOf(fit, c)
 	for i, w in ipairs(c.vehicle.wheels) do
 		local e, g = w.e[1], w.g
 		out[i] = { path = fwd * (g[7] / g[10]) + rgt * (g[8] / g[10]) + up * (g[9] / g[10]), centerL = fit.stations[i].centerL - up * fit.offset,
-			wheelMass = fit.own and w.m or nil, arms = { at(w.a[1]), at(w.a[2]) }, springL = at(e.a), constant = e.k, damping = e.c, preload = e.p, load = w.Q,
+			wheelMass = fit.own and w.m or nil, arms = { at(w.a[1]), at(w.a[2]) }, springL = at(e.a), stop = e.stop, constant = e.k, damping = e.c, preload = e.p, load = w.Q,
 			frequency = c.P[w.ax].f, zeta = w.cw / (2 * math.sqrt(w.kw * math_max(w.Q / fit.gravity, 1e-3))) }
 	end
 	fit.ready[c] = out
@@ -1834,7 +1840,7 @@ end
 local function restore(base)
 	local data = base.EntityMods and base.EntityMods[OWN_MOD]
 	if not data then return nil end
-	local rec = type(data) == "table" and SSRecord.unpack(data.s, SSTailor.KEYS, SSTailor.LEAST, SSTailor.MOST, Vector)
+	local rec = type(data) == "table" and SSRecord.unpack(data.s, SSTailor.KEPT, SSTailor.LEAST, SSTailor.MOST, Vector)
 	if not rec or #rec.settings ~= #SS.TailorHand + #SS.OwnKeys then duplicator.ClearEntityModifier(base, OWN_MOD) return nil end
 	local fit = { free = FREE[rec.free], frame = rec.frame, count = #rec.stations, axles = rec.axles, mass = -1, comL = rec.comL, -- mass -1: work the springs out first
 		cfg = {}, extras = {}, stations = rec.stations, layouts = rec.choices, plain = rec.plain, offset = 0, ready = {} }
@@ -1849,7 +1855,7 @@ local function store(base, fit)
 	for i, k in ipairs(SS.TailorHand) do s[i] = fit.cfg[k] end
 	for _, k in ipairs(SS.OwnKeys) do s[#s + 1] = fit.extras[k] or 0 end
 	duplicator.StoreEntityModifier(base, OWN_MOD, { s = SSRecord.pack({ free = fit.free == "own" and 1 or fit.free and 2 or 0, settings = s, frame = fit.frame,
-		mass = fit.mass, comL = fit.comL, plain = fit.plain, axles = fit.axles, stations = fit.stations, choices = fit.layouts }, SSTailor.KEYS) })
+		mass = fit.mass, comL = fit.comL, plain = fit.plain, axles = fit.axles, stations = fit.stations, choices = fit.layouts }, SSTailor.KEPT) })
 end
 if duplicator and duplicator.RegisterEntityModifier then
 	duplicator.RegisterEntityModifier(OWN_MOD, function(_, ent, data) -- only keep it here, if it is small and of the right kind; restore() checks the rest
@@ -1950,7 +1956,7 @@ function SS.Tailor(base, wheels, cfg, pause, opts)
 	-- what it has already, at each Firmness: pressing Optimize again goes on from there and never ends up rougher
 	local old, from = tailored[base] or restore(base), {}
 	for k = 1, old and old.axles == H.axles and 5 or 0 do
-		from[k] = weighed(pickFor(old.layouts, { firmness = (k - 1) * 25, ride_reverse = cfg.ride_reverse }, old.plain).P, H)
+		from[k] = weighed(pickFor(old.layouts, { firmness = (k - 1) * 25, ride_reverse = cfg.ride_reverse, hold_flat = 0 }, old.plain).P, H)
 	end
 	local use = { ordinary = ordinary, extra = extra, now = now, from = from }
 	local choices, plain = SSTailor.search(H, use, opts.tries or SS.TailorTries, pause and function(share, found)
@@ -1965,6 +1971,7 @@ function SS.Tailor(base, wheels, cfg, pause, opts)
 		local c = SSTailor.pick(choices, math_max(p.lean, SSMotion.targetLean((i - 1) * 25)), both)
 		gain = math_max(gain, 1 - SSTailor.rough(c, both) / SSTailor.rough(p, both))
 	end
+	for _, c in ipairs(choices or {}) do if (c.P[1].hold or 0) > 0 then gain = 1 end end -- it stands still on flat ground, which ordinary springs do not
 	if gain < 0.05 then return nil, "Ordinary springs suit this vehicle: nothing the tool tried was steadier." end
 	local fig, other = pickFor(choices, cfg, plain), ordinaryAt(plain, num(cfg, "firmness"))
 	local fit = { free = free, own = own, frame = { plan.forward, plan.up, plan.right }, count = #plan.stations, axles = H.axles, mass = plan.mass, comL = plan.comL, gravity = plan.gravity,

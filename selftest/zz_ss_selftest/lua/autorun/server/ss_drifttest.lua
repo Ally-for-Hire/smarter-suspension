@@ -11,7 +11,7 @@
 --     discs still rubbed each other round (front -280 degrees, rear +270 over 6 s).
 --   * The self-test's "pitch_still" is read after +600 kg is added at the base centre, behind a front-ballasted
 --     vehicle's mass centre, so it also holds a load tilt that has nothing to do with the angle (0.56 degrees at 0).
--- SS.Build now no-collides touching wheels when No-collide is on; the *_nocollide_off lanes keep the old behaviour.
+-- SS.Build now sets every wheel to no-collide all when No-collide is on; the *_nocollide_off lanes keep the old behaviour.
 -- At rest (5-7 s) and after +600 kg on the base at 8 s (12-14 s) it logs the hull pitch against the built pose and each
 -- wheel's travel; also the settle drift and wheel spin up to 7 s.
 -- Output: data/ss_selftest/drift.json and "SS_DRIFT" log lines.

@@ -347,6 +347,8 @@ return {
 	["It rides best toward the yellow arrow. For reverse, move Steady in reverse to the right. If the arrow points at the back, flip Front direction in the advanced menu and optimize again."] = "朝黄色箭头方向行驶最平稳。需要倒车平稳时，把“倒车时保持平稳”向右移。如果箭头指向车尾，请在高级菜单中翻转“车头方向”，然后重新优化。",
 	["Optimized suspension built: {1} wheels, {2} constraints ({3} old wheel links replaced)."] = "优化悬挂已建成：{1} 个车轮，{2} 个约束（替换了 {3} 个旧的车轮连接）。",
 	["Optimized suspension built: {1} wheels, {2} constraints ({3} old wheel links replaced), spread over {4} ticks to spare the server."] = "优化悬挂已建成：{1} 个车轮，{2} 个约束（替换了 {3} 个旧的车轮连接），分 {4} 个 tick 完成以减轻服务器负担。",
+	["Stand still on flat ground"] = "平地保持不动",
+	["Works after Optimize. On: where the vehicle allows it, the hull stands as still on flat ground as on a plain Axis, and the wheels still give way over bumps. Off: calmer over bumps, and over more of the tallest ones. Very heavy hulls on light wheels ride the same either way."] = "在优化之后有效。开启：只要载具条件允许，车体在平地上会像使用普通 Axis 一样稳定，而车轮在颠簸处仍会让位。关闭：颠簸时更平稳，也能通过更多最高的凸起。车轮很轻的超重车体两种情况下表现相同。",
 	["Use the optimized suspension"] = "使用优化悬挂",
 	["On: Build uses the suspension Optimize worked out for this vehicle, if it has one. Off: ordinary springs, so you can feel the difference."] = "开启：建造时使用为这辆载具优化出的悬挂（如果有）。关闭：使用普通弹簧，方便你感受差别。",
 	["How far the hull may lean in a hard turn or stop, the same for ordinary and optimized springs. Firmer stays flatter and feels the bumps more. With ordinary springs about {1} is steadiest for a gun on rough ground. After Optimize most hulls stay calm even when kept flat: {2} is a good start."] = "急转弯或急刹车时车体允许倾斜多少，普通弹簧和优化弹簧都一样。更硬则更平，但颠簸感更强。使用普通弹簧时，火炮在崎岖地面上约 {1} 最稳。优化后，多数车体即使保持水平也很平稳：可以从 {2} 开始。",

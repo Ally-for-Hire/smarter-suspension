@@ -22,16 +22,28 @@ S.MIN_CORNER = 37 -- degrees between a wheel's two ropes, seen from the wheel: a
 S.MAX_CONSTRAINTS = 50
 S.MAX_LEAN = 4 -- degrees at a steady 0.5 g: past this no layout is offered
 S.MAX_BACK = 1.5 -- how rough it may be in reverse against ordinary springs before it is refused
+-- Held springs: each spring is squeezed past the load it carries, against a second spring that only pulls and stops the wheel at its
+-- built height. Nothing moves until a push beats the squeeze, so on flat ground the hull stands as still as on plain axles; over a bump
+-- one wheel gives way and the others still hold the hull. Measured on a dedicated server, four vehicles of 500 to 3000 kg against a
+-- plain Axis on every wheel: as level on flat ground to a few tenths of a degree, and 38 to 53% less shake over bumps. The searched
+-- layouts clear the tallest bumps more often, so the player chooses (S.pick, still).
+S.HOLDS = { 0.4, 0.55 } -- the sideways push, in g, that they stand still against
+S.HOLD_SPARE = 0.08 -- squeezed this much further (a share of the load)
+S.HOLD_FREQ = { 0.5, 0.8, 1.2 } -- soft is calmest, firm leans less and gets over more of the tallest bumps
+S.HOLD_RATIO = 4.5 -- the most hull weight on the wheels, against their own: 4.5 was still level, 6 and 9 dipped more than ordinary springs
+S.HOLD_SAG = 1.5 -- units a stop may stretch at rest: on hulls of 12 to 15 t one spring stretches 9, and the hull rocks on it
 S.TOUCH, S.TIP = 0.8, 0.5 -- what a unit less air under the hull, and a degree more tipping, than ordinary springs have costs a layout
 
 S.KEYS = { "f", "z", "inn", "fw", "up", "yaw", "sp", "sx", "sy", "sz" }
 -- f, z: frequency and damping ratio. inn, fw, up: the middle of the ropes' ends from the wheel (inward, forward, up).
+-- hold (S.KEPT only): the push in g a held spring stands still against, 0 or nil: an ordinary spring. The search never changes it.
 -- yaw: which way the line between them runs (0 along the hull, 90 or -90 across it). sp: half their distance.
 -- sx, sy, sz: the spring's end from the wheel (forward, outward, up).
-S.LO = { f = 0.9, z = 0.2, inn = -90, fw = -1000, up = -1000, yaw = -90, sp = S.MIN_SPREAD, sx = -300, sy = -100, sz = 60 }
-S.HI = { f = 4, z = 1.5, inn = 1000, fw = 1000, up = 1000, yaw = 90, sp = 1000, sx = 300, sy = 100, sz = 300 }
+S.KEPT = { "hold" } for i, k in ipairs(S.KEYS) do S.KEPT[i + 1] = k end -- what a dupe keeps of a layout
+S.LO = { hold = 0, f = 0.9, z = 0.2, inn = -90, fw = -1000, up = -1000, yaw = -90, sp = S.MIN_SPREAD, sx = -300, sy = -100, sz = 60 }
+S.HI = { hold = 0, f = 4, z = 1.5, inn = 1000, fw = 1000, up = 1000, yaw = 90, sp = 1000, sx = 300, sy = 100, sz = 300 }
 -- what a kept layout may be: ordinary springs sit beside the found ones, and can be softer, firmer or less damped than the search goes
-S.LEAST, S.MOST = setmetatable({ f = 0.4, z = 0.01 }, { __index = S.LO }), setmetatable({ f = 8 }, { __index = S.HI })
+S.LEAST, S.MOST = setmetatable({ f = 0.4, z = 0.01 }, { __index = S.LO }), setmetatable({ hold = 1, f = 8 }, { __index = S.HI })
 S.SIZE = { f = 3, z = 1.2, inn = 90, fw = 180, up = 50, yaw = 90, sp = 80, sx = 120, sy = 90, sz = 240 } -- of a usual change
 
 -- The knobs a layout is built from: name, least, most, and whether steps count as a share of the value.
@@ -75,6 +87,8 @@ function S.build(H, P, free)
 		w.e = { { a = { w.x + p.sx, w.y + s * p.sy, w.z + p.sz }, k = 1, c = 0, p = 0 } }
 	end
 	R.prepare(v)
+	local xx, yy, tall, own, dt = 0, 0, 0, 0, H.tick or S.STEP
+	for _, w in ipairs(v.wheels) do xx, yy, tall, own = xx + w.x ^ 2, yy + w.y ^ 2, tall + (w.r - w.z) / #v.wheels, own + w.m end
 	for _, w in ipairs(v.wheels) do
 		local g, p, e = w.g, P[w.ax], w.e[1]
 		local ux, uy, uz = w.a[1][1] - w.x, w.a[1][2] - w.y, w.a[1][3] - w.z
@@ -92,19 +106,33 @@ function S.build(H, P, free)
 		local kw = m * (2 * math.pi * p.f) ^ 2
 		local cw = min(2 * p.z * sqrt(kw * m), SSMath.wheelDamping(kw, w.m / w.flat ^ 2, H.tick or S.STEP))
 		e.k, e.c, e.p = kw / ratio ^ 2, cw / ratio ^ 2, w.Q * ratio / kw
+		local hold = p.hold or 0
+		if hold > 0 then
+			if H.mass > S.HOLD_RATIO * own then return nil, "wheels too light for held springs" end
+			local spare = hold * tall * abs(w.y) / yy * H.mass / m + S.HOLD_SPARE -- the load a push of `hold` moves onto this wheel, and a bit
+			-- as stiff as one physics step can follow for the mass it moves, and no more than one spring gives
+			local me = 1 / (1 / w.m + 1 / min(H.mass / #v.wheels, H.Ir / max(yy, 1), H.Ip / max(xx, 1)))
+			local ks = min(50000, 1.8 * me / dt ^ 2)
+			e.stop = { k = ks, c = min(10000, 0.35 * me / dt), p = spare * m * G / ks }
+			if e.stop.p > S.HOLD_SAG then return nil, "too heavy for held springs" end
+			e.p = e.p + spare * m * G / kw * ratio
+		end
 		e.n = l + e.p
 		w.kw, w.cw = kw, cw
 		if e.k > (H.kmax or 500000) and not free then return nil, "needs stiffer springs than one wheel can get" end
 		if e.p > 0.85 * l then return nil, "spring too short" end
-		local up, push = R.margin(w)
-		if up < S.MIN_RISE or push < S.MIN_PUSH then return nil, "could snap through" end
+		local up, push = R.margin(w) -- a held spring starts past its load: it cannot lose its push
+		if hold == 0 and (up < S.MIN_RISE or push < S.MIN_PUSH) then return nil, "could snap through" end
 	end
 	for _ = 1, 6 do -- damping that one physics step cannot follow is eased, on every wheel alike
 		local q, _, stiff, half = S.checks(H, v)
 		if q <= S.TICK_LIMIT then break end
 		if stiff > 0.8 * S.TICK_LIMIT then return free and v or nil, "too stiff for one physics step" end
 		local ease = 0.999 * (S.TICK_LIMIT - stiff) / (2 * half)
-		for _, w in ipairs(v.wheels) do w.cw, w.e[1].c = w.cw * ease, w.e[1].c * ease end
+		for _, w in ipairs(v.wheels) do
+			w.cw, w.e[1].c = w.cw * ease, w.e[1].c * ease
+			if w.e[1].stop then w.e[1].stop.c = w.e[1].stop.c * ease end
+		end
 	end
 	return v
 end
@@ -114,7 +142,9 @@ end
 function S.checks(H, v)
 	local st, xs, ys, ms, n = {}, {}, {}, {}, 0
 	for i, w in ipairs(v.wheels) do
-		st[i], xs[i], ys[i], ms[i] = { w.kw, w.cw }, w.x, w.y, w.m / w.flat ^ 2
+		local stop = w.e[1].stop
+		st[i], xs[i], ys[i], ms[i] = { w.kw + (stop and stop.k or 0), w.cw + (stop and stop.c or 0) }, w.x, w.y, w.m / w.flat ^ 2
+		if stop then n = n + 1 end
 		n = n + 3 + math.ceil(max(w.e[1].k / 50000, w.e[1].c / 10000) - 1e-9) -- what one spring can give (SS.SpringCount)
 	end
 	local q, which, stiff, half = SSMath.stepCheck(st, xs, ys, ms, H.mass, H.Ir, H.Ip, H.tick or S.STEP)
@@ -127,7 +157,7 @@ local function reversed(v)
 	for i, w in ipairs(v.wheels) do
 		local a, b, e = w.a[1], w.a[2], w.e[1]
 		o.wheels[i] = { x = -w.x, y = w.y, z = w.z, r = w.r, m = w.m, a = { { -a[1], a[2], a[3] }, { -b[1], b[2], b[3] } },
-			e = { { a = { -e.a[1], e.a[2], e.a[3] }, k = e.k, c = e.c, p = e.p } } }
+			e = { { a = { -e.a[1], e.a[2], e.a[3] }, k = e.k, c = e.c, p = e.p, stop = e.stop } } }
 	end
 	return o
 end
@@ -284,6 +314,13 @@ function S.straight(H, f, z, mw)
 	return P
 end
 
+-- held springs: wheels moving straight up and down on long arms, under a soft spring that is squeezed hard
+function S.held(H, hold, f, mw)
+	local P = { mw = mw }
+	for i = 1, H.axles do P[i] = { hold = hold, f = f, z = 0.6, inn = 0, fw = -700, up = 0, yaw = 90, sp = 700, sx = 0, sy = 0, sz = 300 } end
+	return P
+end
+
 -- The layout that knobs q (S.KNOBS by name, mw = one wheel's mass) give this vehicle. Each axle's wheels rise along a line that slants
 -- outwards and backwards by just what roll, dive and back ask for there; the ropes stand square to that line and the spring lies in it.
 function S.shape(H, q)
@@ -308,8 +345,9 @@ function S.shape(H, q)
 	return P
 end
 
--- a is no worse than b in anything a driver notices
-local function beats(a, b) return a.move <= b.move and a.lean <= b.lean and a.back <= b.back end
+local function still(c) return (c.P and c.P[1].hold or 0) > 0 end
+-- a is no worse than b in anything a driver notices (what stands still on flat ground is only compared with its own kind)
+local function beats(a, b) return still(a) == still(b) and a.move <= b.move and a.lean <= b.lean and a.back <= b.back end
 local function best(list) -- those that nothing else beats
 	local out = {}
 	table.sort(list, function(a, b) return a.move < b.move end)
@@ -359,15 +397,19 @@ function S.rough(c, both)
 end
 -- The choice for a player's two dials. lean: how many degrees it may lean in a steady 0.5 g turn or stop (what Firmness asks of any
 -- springs: SSMotion.targetLean). There always is an answer, because a vehicle that cannot be that flat gets the flattest it can be.
-function S.pick(choices, lean, both)
+-- hold: held springs where one of them leans no more than that (a quarter more, as it leans in hard turns only); without it they are left out.
+function S.pick(choices, lean, both, hold)
 	local flat, out, least = 1e9, nil, nil
-	for _, c in ipairs(choices) do flat = min(flat, c.lean) end
-	if lean > flat then flat = lean end -- not a number: as flat as it can be
-	for _, c in ipairs(choices) do if c.lean <= 1.1 * flat then -- a tenth more is nothing anyone can see
-		local all = S.rough(c, both)
-		if not least or all < least then out, least = c, all end
-	end end
-	return out
+	for _, c in ipairs(choices) do if not still(c) then flat = min(flat, c.lean) end end
+	if lean > flat or flat == 1e9 then flat = lean end
+	for _, held in ipairs(hold and { true, false } or { false }) do
+		for _, c in ipairs(choices) do if still(c) == held and c.lean <= (held and 1.25 or 1.1) * flat then -- so little more is nothing anyone can see
+			local all = S.rough(c, both)
+			if not least or all < least then out, least = c, all end
+		end end
+		if out then return out end
+	end
+	return choices[1] -- only held springs, and none that flat
 end
 
 -- Searches `tries` layouts. Each place in the pool wants something else (how much lean it accepts, how much it minds reverse), so
@@ -521,6 +563,10 @@ function S.search(H, use, tries, pause)
 	local exam = { S.road(13, 220, { 1 }, tall), S.road(14, 400, { 1, 2 }, tall), S.road(15, 500, { 1 }, tall) }
 	local list = spread(best(found), max(6, min(36, floor(n / 12))))
 	for _, P in ipairs(use.from or {}) do list[#list + 1] = { P = P } end
+	for _, hold in ipairs(S.HOLDS) do for _, f in ipairs(S.HOLD_FREQ) do -- held springs have nothing to search for: they go straight to the exam
+		if not H.mwlo then list[#list + 1] = { P = S.held(H, hold, f) }
+		else for _, x in ipairs({ 2, 4 }) do list[#list + 1] = { P = S.held(H, hold, f, max(H.mwlo, min(H.mwhi, H.mass / #H.wheels / x))) } end end
+	end end
 	local passed = {}
 	for i, m in ipairs(list) do
 		local e, w = S.ride(H, m.P, exam, use)
@@ -533,6 +579,9 @@ function S.search(H, use, tries, pause)
 		local e = S.ride(H, P, exam, use)
 		if e then e.P = P passed[#passed + 1] = e end
 		out[i] = e or S.ride(H, P, exam, { free = true, tall = use.tall, pause = pause }) or o
+	end
+	for i = #passed, 1, -1 do -- standing still on flat ground must not cost calm over bumps
+		if still(passed[i]) and passed[i].rate > out[floor(#out / 2) + 1].rate then table.remove(passed, i) end
 	end
 	if #passed == 0 then return nil, why or "nothing stayed upright on every road" end
 	return best(passed), out

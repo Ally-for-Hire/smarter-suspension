@@ -73,13 +73,29 @@ version got over: lower is steadier.
 | 4 | **29.2** | 35.1 | 30.5 | 58.5 | **35.8** |
 | Rows passed, of 48 | 42 | 46 | 45 | 32 | 39 |
 
-The calm costs some pace: optimized vehicles crossed the bumps up to 20% slower than on ordinary springs. Vehicle 4 stands on very
+These were driven with **Stand still on flat ground** off. The calm costs some pace: optimized vehicles crossed the bumps up to 20% slower than on ordinary springs. Vehicle 4 stands on very
 small wheels, and there the suspension its player saved is still a little better.
 
 Six old tanks with heavy guns on an axis gave a result on the same map, gun forward and gun sideways. Four shook 20 to 46% less
 once optimized; two gained nothing.
 
-Against a plain Axis on each wheel, on eight of the rows, two light hulls shook 42 to 51% less once optimized and two heavy old tanks
+**Level like a plain Axis, calm over bumps.** An Axis on every wheel is the most level suspension on flat ground, and the roughest off it.
+With **Stand still on flat ground** on (the default), Optimize squeezes each spring past the load it carries, against a second spring that
+stops the wheel at its built height. Nothing moves until a push beats the squeeze; over a bump one wheel gives way and the others hold
+the hull. The same four vehicles on flat ground, the most the hull tipped in degrees:
+
+| | Plain Axis | **Stand still on** | Off |
+| --- | --- | --- | --- |
+| Driving straight | 0.00 to 0.01 | **0.00 to 0.03** | 0.02 to 0.11 |
+| Weaving hard | 0.05 to 0.11 | **0.10 to 0.30** | 0.38 to 0.65 |
+| Braking | 0.03 to 0.08 | **0.07 to 0.26** | 0.20 to 0.64 |
+
+Over the bumps that both got across they shook 25 to 43% less than on the Axis, and got stuck less often. Off is calmer still over bumps
+for most vehicles. Hulls of 12 tons and more on light wheels ride the same either way: there the squeezed springs dipped more under braking,
+so Optimize does not use them. At Firmness 50 it uses them on three of these four; the fourth leans too far on them there, and gets them
+at a lower Firmness.
+
+Against a plain Axis on each wheel, on eight of the rows, two light hulls shook 42 to 51% less once optimized (Stand still off) and two heavy old tanks
 15 to 19% less. Very light wheels do soften an Axis, but only where it also leans: at 1/64 of the weight they carry, three of four hulls
 leaned 7 to 10 degrees in a hard turn and got stuck on some rows.
 

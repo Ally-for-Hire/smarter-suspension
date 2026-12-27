@@ -1,8 +1,8 @@
--- An optimized suspension as text, so it can ride on the baseplate through a dupe. Only the layouts are kept (10 numbers an axle,
+-- An optimized suspension as text, so it can ride on the baseplate through a dupe. Only the layouts are kept (11 numbers an axle,
 -- relative to each wheel) with what they were worked out for. Springs, rope ends and wheel weights are never kept: they are worked
 -- out again from the vehicle that is there. Dupe files are player-written, so unpack trusts nothing: every count and number is checked.
 local M = {}
-M.VERSION, M.MOST, M.WHEELS, M.BYTES = 1, 36, 40, 32768
+M.VERSION, M.MOST, M.WHEELS, M.BYTES = 2, 60, 40, 32768
 M.FIGURES = { "move", "rate", "back", "lean", "leanSide", "leanFore", "step" }
 M.PLAIN = { "rate", "back", "lean", "move" } -- of ordinary springs, at five Firmness settings
 
@@ -26,7 +26,7 @@ function M.pack(rec, KEYS)
 	for _, c in ipairs(rec.choices) do
 		local t = { c.P.mw or 0 }
 		for _, k in ipairs(M.FIGURES) do t[#t + 1] = c[k] or 0 end
-		for _, p in ipairs(c.P) do for _, k in ipairs(KEYS) do t[#t + 1] = p[k] end end
+		for _, p in ipairs(c.P) do for _, k in ipairs(KEYS) do t[#t + 1] = p[k] or 0 end end
 		out[#out + 1] = line(t)
 	end
 	return table.concat(out, ";")
