@@ -1152,10 +1152,15 @@ local function motionData()
 	local key = (real and tostring(v) or exampleKey()) .. "|" .. bump
 	local now = RealTime()
 	if key == cache.key or (cache.key and now - cache.at < 0.12) then return cache end -- rebuild at most ~8 times a second
-	local veh = real and vehicleFromView(v) or exampleVehicle()
+	local veh = real and vehicleFromView(v)
+	if veh then -- no wheel carries weight, or a position is not a number: nothing to animate, so the example tank
+		local _, _, back, front = Motion.inertia(veh)
+		if not (front >= back) then veh, real = nil, false end
+	end
+	veh = veh or exampleVehicle()
 	local c = { key = key, at = now, veh = veh, real = real, bump = bump, frames = {}, peak = {} }
 	c.metrics = Motion.metrics(veh, { bump = bump })
-	if v.feel then c.metrics.lean, c.metrics.dive = v.feel[4], v.feel[5] end -- the driving simulator knows the slanted ropes, this model does not
+	if real and v.feel then c.metrics.lean, c.metrics.dive = v.feel[4], v.feel[5] end -- the driving simulator knows the slanted ropes, this model does not
 	-- handling: grip, skid-steer, climbing, turns at speed (handling.lua); the tyres' friction comes from the server,
 	-- the example tank wears the generated wheels' jeeptire (1.337)
 	local car = real and (v.axles or 1) == 0

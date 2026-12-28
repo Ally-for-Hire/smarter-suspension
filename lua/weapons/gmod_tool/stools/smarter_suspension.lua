@@ -676,7 +676,6 @@ if CLIENT then
 	end
 
 	-- What each value will do, in a few plain words (shown live under the slider). Keep each under ~34 characters.
-	local function on(name) local cv = GetConVar("smarter_suspension_" .. name) return cv and cv:GetBool() end
 	local function manual(name) -- is this advanced dropdown open?
 		local cv = GetConVar("smarter_suspension_manual")
 		return cv and (" " .. cv:GetString() .. " "):find(" " .. name .. " ", 1, true) ~= nil

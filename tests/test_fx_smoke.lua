@@ -267,6 +267,19 @@ local function runAll(FX, label)
 		FX.motion.scene, FX.motion.pinned, FX.motion.t0 = 2, true, T
 		for _ = 1, 240 do T = T + 0.016 prev.Paint(prev, 330, FX.PREVIEW_H) end
 		FX.motion.pinned = false
+		-- a picked vehicle with no wheel it can animate (none carries weight, or positions that are not numbers): the example tank
+		for name, set in pairs({ ["no weight"] = function(st) st.m = 0 end, ["no position"] = function(st) st.cL = Vector(0 / 0, 0 / 0, 0 / 0) end }) do
+			local none = plan({ station(1, Vector(-60, -40, 0)), station(2, Vector(60, -40, 0)), station(3, Vector(60, 40, 0)) })
+			for _, st in ipairs(none.stations) do set(st) end
+			FX.SetView(none)
+			T = T + 1
+			assert(not FX.MotionData().real, label .. ": " .. name .. " shows the example tank")
+			for i = 1, 3 do
+				FX.motion.scene, FX.motion.pinned, FX.motion.t0 = i, true, T -- held by a click on its tab: an empty scene is not skipped
+				for _ = 1, 20 do T = T + 0.016 prev.Paint(prev, 330, FX.PREVIEW_H) end
+			end
+		end
+		FX.motion.pinned = false
 		FX.SetView({ wheels = {}, base = 0 })
 		convars.override_constant = 50 -- far too soft: the hull tips, the readout says so
 		T = T + 1
