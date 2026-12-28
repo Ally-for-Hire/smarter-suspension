@@ -276,6 +276,8 @@ do -- no search where the player set the springs or holds the wheels
 	end
 	reset() tool(b, ws, nil, { use_optimized = 0 }):SSBuild() run(100)
 	ok(#shares > 0, "the box is in the advanced menu, so it does nothing while that is closed")
+	ok(tool(b, ws, nil, { travel_angle = 45 }):SSSettings().travel_angle == 0, "so is Travel angle: one left at 45 does not tilt a simple build")
+	ok(tool(b, ws, nil, { advanced = 1, travel_angle = 45 }):SSSettings().travel_angle == 45, "with the advanced menu open it counts")
 end
 
 print(("any vehicle: %d checks, %d failures"):format(checks, fails))

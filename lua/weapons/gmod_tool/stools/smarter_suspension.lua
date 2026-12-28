@@ -117,7 +117,7 @@ if SERVER then
 		for _, k in ipairs(SETTINGS) do cfg[k] = self:GetClientNumber(k) end
 		cfg.mode = self:GetClientNumber("equal_stiffness") ~= 0 and 2 or 1
 		cfg.manual = self:GetClientInfo("manual") or ""
-		if cfg.advanced == 0 then cfg.use_optimized = 1 end -- its tick box is in the advanced menu
+		if cfg.advanced == 0 then cfg.use_optimized, cfg.travel_angle = 1, 0 end -- their controls are in the advanced menu
 		return cfg
 	end
 
@@ -677,6 +677,10 @@ if CLIENT then
 
 	-- What each value will do, in a few plain words (shown live under the slider). Keep each under ~34 characters.
 	local function on(name) local cv = GetConVar("smarter_suspension_" .. name) return cv and cv:GetBool() end
+	local function manual(name) -- is this advanced dropdown open?
+		local cv = GetConVar("smarter_suspension_manual")
+		return cv and (" " .. cv:GetString() .. " "):find(" " .. name .. " ", 1, true) ~= nil
+	end
 	-- Generated wheels: 0 means automatic, and the slider says what the tool chose (the server's plan of the hull you
 	-- picked) or, with nothing picked yet, how it will choose.
 	local function gen() local v = fx() and fx().view return v and v.gen end
@@ -753,13 +757,13 @@ if CLIENT then
 		end,
 		travel_angle = function(v)
 			if feel() then return "Set by the tuned suspension" end
-			if on("auto_angle") then return "Set from the design bump height" end
+			if manual("bump_angle") then return "Set from the design bump height" end
 			if v <= 0 then return "Straight up and down" end
 			if v > 20 then return "Steep: driven wheels shake" end
 			return v < 15 and "Rises slightly backwards" or "Rises backwards (trailing arms)"
 		end,
 		bump_height = function()
-			return on("auto_angle") and "Used for the travel angle" or "Used by the preview's bump only"
+			return manual("bump_angle") and "Used for the travel angle" or "Used by the preview's bump only"
 		end,
 		radius = function(v) return v <= 0 and "Auto: measured from each wheel" or "Same radius for every wheel" end,
 		wheel_ratio = function(v)
@@ -881,7 +885,7 @@ if CLIENT then
 			.. "you see in the world and builds the suspension, even in midair. Your own wheels: right click the vehicle, "
 			.. "check the wheels it found, then press this; they stay where they are. Mass is read from everything physically constrained to the baseplate; "
 			.. "parented props are ignored. Drive at once: the tool then tunes the ride for this vehicle alone in the background, and swaps it in while you stand still. Dupe with AdvDupe2.")
-		tip(button(cp, "Remove suspension from selected wheels", "smarter_suspension_remove"),
+		tip(button(cp, "Remove suspension", "smarter_suspension_remove"),
 			"Takes this tool's constraints off the selected wheels and puts back their old masses (or E + Reload). With only "
 			.. "the baseplate picked, removes the wheels the tool made for it.")
 

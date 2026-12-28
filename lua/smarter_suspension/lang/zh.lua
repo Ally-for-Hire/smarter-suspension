@@ -140,7 +140,7 @@ return {
 	["HUD size"] = "HUD 大小",
 	["Scales the on-screen menu and cards."] = "缩放屏幕菜单和卡片。",
 	["Build suspension"] = "建造悬挂",
-	["Remove suspension from selected wheels"] = "移除所选车轮的悬挂",
+	["Remove suspension"] = "移除悬挂",
 	["Ride"] = "行驶",
 	["Firmness"] = "硬度",
 	["Ride height"] = "车身高度",

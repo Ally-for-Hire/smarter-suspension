@@ -140,7 +140,7 @@ return {
 	["HUD size"] = "Tamaño del HUD",
 	["Scales the on-screen menu and cards."] = "Cambia el tamaño del menú en pantalla y de las tarjetas.",
 	["Build suspension"] = "Montar suspensión",
-	["Remove suspension from selected wheels"] = "Quitar suspensión a las ruedas",
+	["Remove suspension"] = "Quitar suspensión",
 	["Ride"] = "Marcha",
 	["Firmness"] = "Firmeza",
 	["Ride height"] = "Altura",

@@ -140,7 +140,7 @@ return {
 	["HUD size"] = "Размер HUD",
 	["Scales the on-screen menu and cards."] = "Масштаб экранного меню и карточек.",
 	["Build suspension"] = "Собрать подвеску",
-	["Remove suspension from selected wheels"] = "Снять подвеску с выбранных колёс",
+	["Remove suspension"] = "Снять подвеску",
 	["Ride"] = "Подвеска",
 	["Firmness"] = "Жёсткость",
 	["Ride height"] = "Высота посадки",

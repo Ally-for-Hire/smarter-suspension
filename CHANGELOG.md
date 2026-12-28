@@ -4,7 +4,8 @@
 
 - **No Optimize button any more: it happens by itself.** Build puts a working suspension under the vehicle at once, the tool tunes it in
   the background while you drive, and swaps the result in the next time you stand still for a second. One undo takes it all back, and
-  no slider of yours is moved. The console command smarter_suspension_optimize is gone. Travel angle moved to the advanced menu.
+  no slider of yours is moved. The console command smarter_suspension_optimize is gone. Travel angle moved to the advanced menu,
+  and counts only while that menu is open.
 - **A suspension worked out for your vehicle alone.** The tool works out where every
   rope and spring ends, how stiff and how damped each one is, and the preload, by test driving hundreds of layouts in a model of
   your vehicle, forwards and in reverse. It takes a few minutes while you play on. On a dedicated server four player-built vehicles shook 15 to 35% less over bumps than on ordinary

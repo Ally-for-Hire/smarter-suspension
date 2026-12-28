@@ -232,7 +232,6 @@ Everything else is under **Show every setting**.
 | Ride height | 0 | Raise (+) or lower (-) the hull from where you built it |
 | Stand still on flat ground | On | Works on a tuned vehicle: the hull stays level on flat ground until a push is hard enough (see [Tuning](#tuning)) |
 | The tool may change wheel weight | Off | On: tuning also picks the wheels' weight |
-| Travel angle (deg) | 0 | 0 = wheels move straight up and down; above 0 they rise backwards, like trailing arms, and climb kerbs and steps more easily. Above 20 a tilted axis puts part of the driving force on the springs and driven wheels shake in turns (the tool warns) |
 | Track length | 0 | Length of track the generated wheels stand in for (16 to 8000); 0 = 85% of the hull, centred under the weight |
 | Wheels per side | 0 | Wheels along it on each side (2 to 18); 0 = the optimal count (5 when they fit) |
 | Wheel size | 0 | Diameter of the wheels the tool makes (8 to 400); 0 = about half the hull's height |
@@ -241,7 +240,7 @@ Everything else is under **Show every setting**.
 You pick the feel; the tool works out the springs. Firmness sets how far the hull may lean in a hard turn, and the
 bounce frequency that gives that lean is solved from **your** vehicle's weight, height and wheel spread, wheels
 included (they lean with the hull): a low, wide tank gets softer springs than a tall, narrow one for the same feel.
-Firmness 50 gives about 3 to 3.5 Hz on a typical heavy tank, more with heavy wheels. Damping is 0.45 (capped on light wheels), wheels travel straight up and down unless you set a Travel angle, and the
+Firmness 50 gives about 3 to 3.5 Hz on a typical heavy tank, more with heavy wheels. Damping is 0.45 (capped on light wheels), wheels travel straight up and down unless you set a Travel angle in the advanced menu, and the
 spring is sized to fit.
 The front/rear balance is automatic too: the rear is made as firm as it can be without costing ride (an extra bounce,
 more dive), because a firmer rear stops a tracked vehicle turning sooner when you let go of the steering.
@@ -276,7 +275,7 @@ automatic. With every dropdown closed, a build is the same as a simple-menu buil
 | Front / rear balance | Firmest rear that costs no ride | Front stiffness bias (+ front firmer); the hull stays level either way |
 | Spring rule | Same bounce rate on every wheel | Tick for the same spring constant everywhere |
 | **Geometry** | | |
-| Travel angle (a plain slider) | 10 degrees, for ordinary springs only: a tuned suspension brings its own | See above |
+| Travel angle (a plain slider) | 0. It counts only while this menu is open, and only for ordinary springs: a tuned suspension brings its own | 0 = wheels move straight up and down; above 0 they rise backwards, like trailing arms, and climb kerbs and steps more easily. Above 20 a tilted axis puts part of the driving force on the springs and driven wheels shake in turns (the tool warns) |
 | Travel angle from bump height | Off: the Travel angle slider is used | Design bump height; the angle is derived from it and the wheel radius |
 | Wheel radius | Measured from each wheel | One radius for every wheel |
 | Arm length | 1000 | Length of the invisible locating ropes; shorter swings the wheel in an arc |
