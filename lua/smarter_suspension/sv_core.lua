@@ -593,8 +593,14 @@ function SS.Plan(base, wheels, cfg, opts)
 		for e in pairs(wheelSet) do notHull[e] = true end
 		for e in pairs(opts.exclude) do notHull[e] = true end
 	end
-	local mass, comW, parts, parented, body = SS.CollectSprung(base, notHull, worldDir(base, up):GetNormalized())
-	local comL = base:WorldToLocal(comW)
+	local read = opts and opts.read -- an earlier plan's plan.read: the hull as it was then, wherever it is now
+	if not read then
+		local m, comW, n, kids, b = SS.CollectSprung(base, notHull, worldDir(base, up):GetNormalized())
+		-- the last three: the rigid hull's own mass and inertia, how hard one physics step may push it (SSMath.stepCheck)
+		read = { m, base:WorldToLocal(comW), n, kids, b, SS.HullInertia(b.rigid, comW, worldDir(base, fwd):GetNormalized(),
+			worldDir(base, right):GetNormalized()) }
+	end
+	local mass, comL, parts, parented, body, rigidM, Iroll, Ipitch = unpack(read, 1, 8)
 	local swing = body.swing
 	local gravity = math_max(1, -physenv.GetGravity().z)
 	-- Wheel masses the build will use: as they are, or (wheel_ratio > 0) the same on every wheel, the hull's weight per
@@ -623,9 +629,6 @@ function SS.Plan(base, wheels, cfg, opts)
 		xs[i], ys[i], bottoms[i] = d:Dot(fwd), d:Dot(right), d:Dot(up) - radii[i]
 	end
 	local _, _, lifted = SSMath.groundLoads(xs, ys, mass, bottoms, radii)
-	-- the rigid hull's own mass and inertia: how hard one physics step may push it (SSMath.stepCheck)
-	local rigidM, Iroll, Ipitch = SS.HullInertia(body.rigid, comW, worldDir(base, fwd):GetNormalized(),
-		worldDir(base, right):GetNormalized())
 	local frequency, firmLimited = math_max(0.1, num(cfg, "frequency")), false
 	if solveF or solveB then
 		-- the frequency that gives the chosen hard-turn lean on this vehicle's own geometry, and the firmest rear
@@ -643,6 +646,7 @@ function SS.Plan(base, wheels, cfg, opts)
 		local hit = SS.TuneCache[key]
 		if not hit then
 			local function build(f, b)
+				if opts and opts.pause then opts.pause() end
 				local p = SSMath.plan({ xs = xs, ys = ys, bottoms = bottoms, radii = radii, sprungMass = mass, gravity = gravity, frequency = f,
 					dampingRatio = num(cfg, "damping_ratio"), mode = num(cfg, "mode"), bias = b, travelAngle = 0, rideOffset = 0,
 					overrideConstant = 0, overrideDamping = 0, overridePreload = -1, kMax = SS.SpringMax * SS.MaxSprings() })
@@ -661,6 +665,9 @@ function SS.Plan(base, wheels, cfg, opts)
 			SS.TuneCacheSize = SS.TuneCacheSize + 1
 			if SS.TuneCacheSize > 64 then SS.TuneCache, SS.TuneCacheSize = {}, 1 end
 			SS.TuneCache[key] = hit
+			for i = 0, opts and opts.pause and #list or -1 do
+				if not IsValid(list[i] or base) then return nil, "The baseplate was removed." end
+			end
 		end
 		frequency, cfg.bias = hit.f, hit.b
 		firmLimited = solveF and frequency >= SSMotion.SIMPLE.fmax - 1e-6 and num(cfg, "firmness") > 0
@@ -684,7 +691,7 @@ function SS.Plan(base, wheels, cfg, opts)
 	local baseComL = base:GetPhysicsObject():GetMassCenter()
 
 	local plan = {
-		base = base, wheels = list, forward = fwd, up = up, right = right, angle = angle,
+		base = base, wheels = list, read = read, forward = fwd, up = up, right = right, angle = angle,
 		comL = comL, baseComL = baseComL, mass = mass, parts = parts, parented = parented, swing = swing,
 		turrets = body.groups, hull = body.hull, inertia = { rigidM, Iroll, Ipitch },
 		gravity = gravity, unsupported = result.unsupported, lifted = result.lifted, warnings = {}, notes = {}, stations = {}, simple = auto ~= nil, auto = auto,
@@ -1131,6 +1138,11 @@ local COST = {
 }
 SS.PaceBudget, SS.PaceCost = PACE_BUDGET, COST
 
+-- Runs fn in the next tick. A delay of 0 is not enough: inside a tick the game's clock stands still, so such a timer is already due
+-- and can fire again in the same tick. Measured on a dedicated server: a search that rests between slices ran 6596 slices in one
+-- tick, 42 seconds; with any delay at all, one a tick.
+function SS.NextTick(fn) timer.Simple(0.001, fn) end
+
 local paceUsed, paceTick = 0, nil
 local function tickNow() return engine.TickCount and engine.TickCount() or nil end
 -- Pays for the next piece of work, yielding to a later tick when this tick's budget is spent. The first piece of a
@@ -1304,7 +1316,7 @@ local function drive()
 	if t ~= nil and t == paceTick and paceUsed > 0 then
 		-- a click already spent this tick's budget (the timer can fire within the same tick): wait for a fresh one
 		driving = true
-		timer.Simple(0, drive)
+		SS.NextTick(drive)
 		return
 	end
 	local left = {}
@@ -1314,7 +1326,7 @@ local function drive()
 	jobs = left
 	if #jobs > 0 then
 		driving = true
-		timer.Simple(0, drive)
+		SS.NextTick(drive)
 	end
 end
 
@@ -1366,7 +1378,7 @@ function SS.Build(ply, base, wheels, cfg, onBuilt, onFailed, opts)
 	jobs[#jobs + 1] = job
 	if not driving then
 		driving = true
-		timer.Simple(0, drive)
+		SS.NextTick(drive)
 	end
 	return plan, {}
 end
@@ -1435,30 +1447,8 @@ if duplicator and duplicator.RegisterEntityModifier then
 	end)
 end
 
--- The stock tyre nearest a diameter, measured once per model on a prop that is never spawned.
-local modelBounds = {}
-function SS.WheelModel(d)
-	return SSShape.pick(d, function(m)
-		if modelBounds[m] == nil then
-			modelBounds[m] = false
-			if util.IsValidModel(m) then
-				local e = ents.Create("prop_physics")
-				if IsValid(e) then
-					e:SetModel(m)
-					modelBounds[m] = { e:OBBMins(), e:OBBMaxs() }
-					e:Remove()
-				end
-			end
-		end
-		if modelBounds[m] then return modelBounds[m][1], modelBounds[m][2] end
-	end)
-end
-
-function SS.WheelModelBounds(m)
-	SS.WheelModel(1) -- measures every model once
-	local b = modelBounds[m]
-	if b then return b[1], b[2] end
-end
+-- The stock tyre nearest a diameter, and its axle.
+function SS.WheelModel(d) return SSShape.pick(d, util.IsValidModel) end
 
 -- A wheel that is not there yet: just what SS.Plan reads from a wheel (where it is, its size, mass and inertia).
 local Stand, StandPhys = {}, {}
@@ -1501,19 +1491,25 @@ function SS.GeneratedWheels(base)
 	return list, set
 end
 
--- Extent of a set of props along three base-local axes, from each prop's box corners (base-local, frame scalars).
-local function extent(base, ents, fwd, right, up)
-	local box = { x0 = math.huge, x1 = -math.huge, y0 = math.huge, y1 = -math.huge, z0 = math.huge, z1 = -math.huge }
+-- The box corners of a set of props, base-local, and how far such points reach along three base-local axes.
+local function corners(base, ents)
+	local out = {}
 	for _, e in ipairs(ents) do
 		local mn, mx = e:OBBMins(), e:OBBMaxs()
 		for c = 0, 7 do
 			local corner = Vector(c % 2 == 0 and mn.x or mx.x, c % 4 < 2 and mn.y or mx.y, c < 4 and mn.z or mx.z)
-			local p = base:WorldToLocal(e:LocalToWorld(corner))
-			local x, y, z = p:Dot(fwd), p:Dot(right), p:Dot(up)
-			box.x0, box.x1 = math_min(box.x0, x), math_max(box.x1, x)
-			box.y0, box.y1 = math_min(box.y0, y), math_max(box.y1, y)
-			box.z0, box.z1 = math_min(box.z0, z), math_max(box.z1, z)
+			out[#out + 1] = base:WorldToLocal(e:LocalToWorld(corner))
 		end
+	end
+	return out
+end
+local function extent(points, fwd, right, up)
+	local box = { x0 = math.huge, x1 = -math.huge, y0 = math.huge, y1 = -math.huge, z0 = math.huge, z1 = -math.huge }
+	for _, p in ipairs(points) do
+		local x, y, z = p:Dot(fwd), p:Dot(right), p:Dot(up)
+		box.x0, box.x1 = math_min(box.x0, x), math_max(box.x1, x)
+		box.y0, box.y1 = math_min(box.y0, y), math_max(box.y1, y)
+		box.z0, box.z1 = math_min(box.z0, z), math_max(box.z1, z)
 	end
 	return box
 end
@@ -1545,19 +1541,19 @@ function SS.Generate(base, cfg)
 	local old, oldSet = SS.GeneratedWheels(base)
 	local up = nearestAxis(localDir(base, Vector(0, 0, 1)))
 	local mass, comW, _, _, body = SS.CollectSprung(base, oldSet, worldDir(base, up):GetNormalized())
-	local shape = hullShape(base, body.hull)
+	local shape = corners(base, hullShape(base, body.hull))
 	-- forward: the hull's longer flat axis (the wheel rows run along it); Front direction flips or swaps it as usual
 	local flat = {}
 	for _, a in ipairs(AXES) do
 		if math_abs(a:Dot(up)) < 0.5 and a.x + a.y + a.z > 0 then flat[#flat + 1] = a end
 	end
-	local probe = extent(base, shape, flat[1], flat[2], up)
+	local probe = extent(shape, flat[1], flat[2], up)
 	local fwd = (probe.y1 - probe.y0 > probe.x1 - probe.x0) and flat[2] or flat[1]
 	if num(cfg, "swap_axes") ~= 0 then fwd = fwd == flat[1] and flat[2] or flat[1] end
 	fwd = Vector(fwd)
 	if (num(cfg, "flip_front") ~= 0) ~= (SS.GunFront(base, fwd) < 0) then fwd = -fwd end
 	local right = fwd:Cross(up)
-	local box = extent(base, shape, fwd, right, up)
+	local box = extent(shape, fwd, right, up)
 	-- With the gap automatic, the rows stand beside the parts that carry the weight (the baseplate and the props held
 	-- to it), tucked under parented armour: each spring rolls the hull by (wheel spread / weight spread)^2 times what
 	-- it lifts, so wheels out past wide armour leave the step guard nothing but soft springs and little damping.
@@ -1567,7 +1563,7 @@ function SS.Generate(base, cfg)
 	if auto ~= nil and auto.gen_gap then
 		local held = { base }
 		for e in pairs(body.hull) do if IsValid(e) then held[#held + 1] = e end end
-		local core = extent(base, held, fwd, right, up)
+		local core = extent(corners(base, held), fwd, right, up)
 		if core.y1 > core.y0 and (core.y0 > box.y0 or core.y1 < box.y1) then
 			layBox = { x0 = box.x0, x1 = box.x1, y0 = math_max(box.y0, core.y0), y1 = math_min(box.y1, core.y1),
 				z0 = box.z0, z1 = box.z1 }
@@ -1593,8 +1589,9 @@ function SS.Generate(base, cfg)
 			end
 		end
 	end
+	local model, axle = SS.WheelModel(lay.d)
 	return { lay = lay, box = box, frame = { fwd, up, right }, wheels = wheels, old = old, oldSet = oldSet, mass = mass,
-		buried = buried, model = SS.WheelModel(lay.d) }
+		buried = buried, model = model, axle = axle }
 end
 
 -- Generated wheels already stand where Ride height puts the hull (layout.lua adds it to Hull height), so the springs
@@ -1947,13 +1944,16 @@ function SS.Tailor(base, wheels, cfg, pause, opts)
 	local free = opts.own and "own" or num(cfg, "tune_mass") ~= 0 and "asked" or nil
 	local own = free ~= nil and num(cfg, "wheel_ratio") == 0
 	local H, extra, now = inputsOf(base, plan, own, 0)
-	-- the springs it gets otherwise, from Firmness 0 to 100. No pause before these are read: the vehicle may drive off.
-	local ordinary = {}
+	-- the springs it gets otherwise, from Firmness 0 to 100. The vehicle may drive off while these are worked out, so they go by what
+	-- the plan above read.
+	local ordinary, at = {}, {}
+	for _, st in ipairs(plan.stations) do at[st.wheel] = st.centerL end
+	local seen = { plain = true, exclude = opts.exclude, frame = { plan.forward, plan.up, plan.right }, at = at, read = plan.read, pause = pause and function() pause() end }
 	for k = 1, 5 do
 		local c = {}
 		for key, v in pairs(cfg) do c[key] = v end
 		c.firmness = (k - 1) * 25
-		local p = SS.Plan(base, wheels, c, { plain = true, exclude = opts.exclude, frame = opts.frame }) or plan
+		local p = SS.Plan(base, wheels, c, seen) or plan
 		ordinary[k] = SSTailor.straight(H, 1, 1)
 		for i, w in ipairs(H.wheels) do ordinary[k][w.ax].f, ordinary[k][w.ax].z = p.stations[i].frequency, p.stations[i].zeta end
 	end
@@ -1988,8 +1988,10 @@ function SS.Tailor(base, wheels, cfg, pause, opts)
 end
 
 -- The same for wheels the tool makes, whose weight the search sets too. Returns the figures, or nil and why not.
-function SS.TailorGenerated(base, cfg, pause)
-	local gen, err = SS.Generate(base, cfg)
+-- gen: as in SS.BuildGenerated.
+function SS.TailorGenerated(base, cfg, pause, gen)
+	local err
+	if not gen then gen, err = SS.Generate(base, cfg) end
 	if not gen then return nil, err end
 	return SS.Tailor(base, gen.wheels, heldAsPlaced(cfg), pause, { exclude = gen.oldSet, frame = gen.frame, own = true })
 end
@@ -2064,19 +2066,53 @@ local function acfLinksOf(old, base, fwd, right)
 	return out
 end
 
+local function nearestOf(carried, base, pos, fwd, right) -- what the old wheel nearest to pos, on the same side, had
+	local p = base:WorldToLocal(pos)
+	local x, y = p:Dot(fwd), p:Dot(right)
+	local best, bestD
+	for _, c in ipairs(carried) do
+		if (c.y >= 0) == (y >= 0) then
+			local d = math_abs(c.x - x)
+			if not bestD or d < bestD then best, bestD = c, d end
+		end
+	end
+	return best
+end
+
+-- The look survives a redeploy too: colour, transparency, material and skin, with the dupe data the tools stored for them.
+local LOOK_MODS = { "colour", "material", "submaterial" }
+local function looksOf(old, base, fwd, right)
+	local out = {}
+	for i, w in ipairs(old) do
+		local p = base:WorldToLocal(w:GetPos())
+		local look = { x = p:Dot(fwd), y = p:Dot(right), color = w:GetColor(), mode = w:GetRenderMode(), fx = w:GetRenderFX(),
+			material = w:GetMaterial(), skin = w:GetSkin(), model = w:GetModel(), subs = {}, mods = {} }
+		for k = 0, #(w:GetMaterials() or {}) - 1 do
+			local m = w:GetSubMaterial(k)
+			if m and m ~= "" then look.subs[k] = m end
+		end
+		for _, name in ipairs(LOOK_MODS) do look.mods[name] = w.EntityMods and w.EntityMods[name] end
+		out[i] = look
+	end
+	return out
+end
+local function wear(e, look)
+	e:SetRenderMode(look.mode)
+	e:SetRenderFX(look.fx)
+	e:SetColor(look.color)
+	e:SetMaterial(look.material)
+	if e:GetModel() == look.model then -- skins and parts belong to a model
+		e:SetSkin(look.skin or 0)
+		for k, m in pairs(look.subs) do e:SetSubMaterial(k, m) end
+	end
+	for name, data in pairs(look.mods) do duplicator.StoreEntityModifier(e, name, table.Copy(data)) end
+end
+
 local function carryAcfLinks(carried, spawned, standIns, base, fwd, right)
 	if #carried == 0 then return 0 end
 	local made = 0
 	for i, e in ipairs(spawned) do
-		local p = base:WorldToLocal(standIns[i].pos)
-		local x, y = p:Dot(fwd), p:Dot(right)
-		local best, bestD
-		for _, c in ipairs(carried) do
-			if (c.y >= 0) == (y >= 0) then -- same side only
-				local d = math_abs(c.x - x)
-				if not bestD or d < bestD then best, bestD = c, d end
-			end
-		end
+		local best = nearestOf(carried, base, standIns[i].pos, fwd, right)
 		if best then
 			if best.axis and ACF and ACF.SetWheelTorqueAxis then pcall(ACF.SetWheelTorqueAxis, e, best.axis.Axis, best.axis.Sign) end
 			for _, box in ipairs(best.boxes) do
@@ -2091,18 +2127,20 @@ local function carryAcfLinks(carried, spawned, standIns, base, fwd, right)
 end
 
 -- Deploy: replace this baseplate's old generated wheels with new ones and build on them. ply may be nil (self-test).
+-- gen (optional): SS.Generate's answer for this baseplate and these settings, when it was asked in this same tick.
 -- Returns what SS.Build returns. Spawning stops, takes back what it made and says so if the player hits a prop limit.
-function SS.BuildGenerated(ply, base, cfg, onBuilt, onFailed)
-	local gen, err = SS.Generate(base, cfg)
+function SS.BuildGenerated(ply, base, cfg, onBuilt, onFailed, gen)
+	local err
+	if not gen then gen, err = SS.Generate(base, cfg) end
 	if not gen then return nil, err end
 	if gen.buried > 0.5 then return nil, SS.BuriedText(gen.buried) end
 	if IsValid(ply) and not roomFor(ply, #gen.wheels - #gen.old) then
 		if ply.LimitHit then ply:LimitHit("props") end
 		return nil, ("Your prop limit has no room for %d more wheels."):format(#gen.wheels - #gen.old)
 	end
-	-- the model's look: its axle (thinnest axis) turned across the hull, measured once
-	local mn, mx = SS.WheelModelBounds(gen.model)
-	local tp, ty, tr = SSShape.turnFor(mn and SSShape.axleOf(mn, mx) or 2)
+	local tp, ty, tr = SSShape.turnFor(gen.axle) -- the model's look: its axle turned across the hull
+	local fwdL, rightL = gen.frame[1], gen.frame[3]
+	local looks = looksOf(gen.old, base, fwdL, rightL)
 	local spawned = {}
 	for _, stand in ipairs(gen.wheels) do
 		local e = ents.Create("prop_physics")
@@ -2119,7 +2157,12 @@ function SS.BuildGenerated(ply, base, cfg, onBuilt, onFailed)
 		SS.MakeSpherical(e, stand.r, stand.m)
 		construct.SetPhysProp(nil, e, 0, nil, { GravityToggle = true, Material = SS.WHEEL_MATERIAL }) -- tyre grip, kept in dupes
 		local po = e:GetPhysicsObject()
-		if IsValid(po) then po:EnableMotion(false) end -- held still until its suspension exists
+		if IsValid(po) then -- frozen until the player frees the vehicle, like any prop spawned frozen
+			po:EnableMotion(false)
+			if IsValid(ply) and ply.AddFrozenPhysicsObject then ply:AddFrozenPhysicsObject(e, po) end
+		end
+		local look = nearestOf(looks, base, stand.pos, fwdL, rightL)
+		if look then wear(e, look) end
 		duplicator.StoreEntityModifier(e, SSShape.MARK_MOD, { generated = true })
 		if IsValid(ply) then
 			if e.SetCreator then e:SetCreator(ply) end
@@ -2129,7 +2172,6 @@ function SS.BuildGenerated(ply, base, cfg, onBuilt, onFailed)
 		end
 		spawned[#spawned + 1] = e
 	end
-	local fwdL, rightL = gen.frame[1], gen.frame[3]
 	local carried = acfLinksOf(gen.old, base, fwdL, rightL)
 	local relinked = carryAcfLinks(carried, spawned, gen.wheels, base, fwdL, rightL)
 	for _, e in ipairs(gen.old) do
@@ -2139,11 +2181,7 @@ function SS.BuildGenerated(ply, base, cfg, onBuilt, onFailed)
 		e:SetNotSolid(true)
 		e:Remove()
 	end
-	local function built(p, r) -- the springs are there: let the wheels move
-		for _, e in ipairs(spawned) do
-			local po = IsValid(e) and e:GetPhysicsObject()
-			if IsValid(po) then po:EnableMotion(true) po:Wake() end
-		end
+	local function built(p, r)
 		if relinked > 0 and p and p.warnings then
 			table.insert(p.warnings, 1, ("Kept the ACF links: %d gearbox links moved to the new wheels."):format(relinked))
 		end

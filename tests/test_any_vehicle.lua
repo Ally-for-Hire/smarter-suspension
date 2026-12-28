@@ -132,8 +132,13 @@ local function run(ticks, done) -- the server's ticks, until done() or for so ma
 	for n = 1, ticks do
 		if done and done() then return n end
 		tick, now = tick + 1, now + 0.015
-		local due = queue queue = {}
-		for _, q in ipairs(due) do if q[1] <= now then q[2]() else queue[#queue + 1] = q end end
+		local again, rounds = true, 0
+		while again do -- a timer that is due again at once can fire again in the same tick (seen in the engine)
+			again, rounds = false, rounds + 1
+			if rounds > 50 then error("a timer holds the server in one tick") end
+			local due = queue queue = {}
+			for _, q in ipairs(due) do if q[1] <= now then again = true q[2]() else queue[#queue + 1] = q end end
+		end
 	end
 	return done and done() and ticks or nil
 end
@@ -196,11 +201,11 @@ do -- the whole journey, on a vehicle that is being driven when its suspension i
 	ok(ticks and ticks > 5, "the search is spread over ticks: " .. tostring(ticks))
 	run(400)
 	ok(#built == 1 and not said("Ride tuned"), "nothing is swapped under a moving vehicle")
-	b.speed = 0
+	b.speed = 34 -- as slow as it gets on tyres that creep by themselves
 	run(40)
-	ok(#built == 1, "nor the moment it stops")
+	ok(#built == 1, "nor the moment it slows down")
 	run(400, function() return said("Ride tuned") end)
-	ok(#built == 2 and said("Ride tuned"), "it is swapped in once it stands still: " .. table.concat(notes, " // "))
+	ok(#built == 2 and said("Ride tuned"), "it is swapped in once it stands still or only creeps: " .. table.concat(notes, " // "))
 	ok(#cmds == 0, "no lever of the player's was moved: " .. table.concat(cmds, "; "))
 	ok(#shares > 5 and shares[#shares] == -1, "the screen is told how far it is, and when it ends")
 	for i = 2, #shares - 1 do ok(shares[i] >= shares[i - 1] and shares[i] <= 1, "progress goes forward") end

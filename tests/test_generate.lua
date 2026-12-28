@@ -74,13 +74,22 @@ local function prop(mass, pos, hx, hy, hz, class)
 	e.EntIndex = function() return 7 end
 	e.Remove = function() e.removed = true end
 	e.SetNotSolid = function(_, v) e.notSolid = v end
+	e.look = { color = "white", mode = 0, fx = 0, material = "", skin = 0, subs = {} }
+	for name, key in pairs({ Color = "color", RenderMode = "mode", RenderFX = "fx", Material = "material", Skin = "skin" }) do
+		e["Get" .. name] = function() return e.look[key] end
+		e["Set" .. name] = function(_, v) e.look[key] = v end
+	end
+	e.GetModel = function() return e.model end
+	e.GetMaterials = function() return { "tyre", "rim" } end
+	e.GetSubMaterial = function(_, i) return e.look.subs[i] or "" end
+	e.SetSubMaterial = function(_, i, m) e.look.subs[i] = m end
 	return e
 end
 
 -- ents.Create makes a prop that remembers what the generator did to it (model, sphere physics, modifiers)
 local created = {}
-local MODELS = { ["models/props_phx/smallwheel.mdl"] = 30, ["models/props_phx/normal_tire.mdl"] = 50,
-	["models/props_vehicles/apc_tire001.mdl"] = 90 } -- diameters of the stand-in models this game "has"
+local MODELS = { ["models/props_phx/smallwheel.mdl"] = 19.3, ["models/props_phx/normal_tire.mdl"] = 34.1,
+	["models/props_vehicles/apc_tire001.mdl"] = 64.6 } -- diameters of the stand-in models this game "has"
 ents = { Create = function(class)
 	local w = prop(1, Vector(0, 0, 0), 1, 1, 1, class)
 	w.EntityMods = nil
@@ -106,7 +115,8 @@ ents = { Create = function(class)
 	created[#created + 1] = w
 	return w
 end }
-util.IsValidModel = function(m) return MODELS[m] ~= nil end
+local loads = 0 -- asking about a model loads it from disk
+util.IsValidModel = function(m) loads = loads + 1 return MODELS[m] ~= nil end
 duplicator = { StoreEntityModifier = function(e, name, data) e.EntityMods = e.EntityMods or {} e.EntityMods[name] = data end,
 	EntityModifiers = {}, RegisterEntityModifier = function(name, fn) duplicator.EntityModifiers[name] = fn end }
 construct = { SetPhysProp = function(_, e, _, _, data) e.physmat = data.Material end }
@@ -275,6 +285,9 @@ for m, d in pairs(MODELS) do
 	if not gapBest or gap < gapBest then nearest, gapBest = m, gap end
 end
 ok(built.gen.model == nearest, ("the look: the stock tyre nearest %.1f across (%s)"):format(built.gen.lay.d, tostring(built.gen.model)))
+loads = 0
+SS.WheelModel(34)
+ok(loads == 1, "picking a tyre loads that one from disk, not all of them: " .. loads)
 -- a dupe pasted without Make Spherical: this addon's own modifier makes the sphere again from the stored data
 local paste = ents.Create("prop_physics")
 paste:SetModel("models/props_phx/normal_tire.mdl")
@@ -326,14 +339,43 @@ for _, w in ipairs(boxR.got) do right = right and sideOf[w] == "R" end
 ok(right, ("redeploy keeps the ACF links: %d and %d new wheels linked to each side's gearbox"):format(#boxL.got, #boxR.got))
 ok(notes and tostring(notes[1]):find("Kept the ACF links"), "the player is told the links were kept")
 
--- new wheels wait frozen until their suspension exists, then wake
+-- new wheels stay frozen: the player frees the vehicle when it is ready
 created = {}
 local done = false
 base.Constraints = {}
 SS.BuildGenerated(ply, base, { gen_gap = 2, gen_row = 85 }, function() done = true end)
-local frozenThenWoken = #created > 0
-for _, w in ipairs(created) do frozenThenWoken = frozenThenWoken and w.woken and w.motion == true end
-ok(done and frozenThenWoken, "wheels are held still until built, then set free")
+local frozen = #created > 0
+for _, w in ipairs(created) do frozen = frozen and w.motion == false end
+ok(done and frozen, "the wheels are still frozen once the suspension stands")
+
+-- building again: each new wheel looks like the old one nearest to it on its side
+do
+	table.Copy = table.Copy or function(t) local c = {} for k, v in pairs(t) do c[k] = type(v) == "table" and table.Copy(v) or v end return c end
+	local old = created
+	base.Constraints = {}
+	for i, w in ipairs(old) do
+		local side = w.pos.y > 0 and "R" or "L"
+		w.look = { color = side, mode = 4, fx = 1, material = "models/" .. side, skin = 1, subs = { [1] = "rim" .. i } }
+		w.EntityMods.colour = { Color = side, RenderMode = 4 }
+		base.Constraints[i] = { Ent1 = w, Ent2 = base, Type = "Rope", Remove = function(s) s.removed = true end }
+	end
+	for _, n in ipairs({ #old / 2, 2 }) do -- the same number of wheels, then fewer
+		created = {}
+		SS.BuildGenerated(ply, base, { gen_gap = 2, gen_row = 85, gen_wheels = n })
+		local same, dupes, rims = #created == 2 * n, true, {}
+		for _, w in ipairs(created) do
+			local side = w.pos.y > 0 and "R" or "L"
+			same = same and w.look.color == side and w.look.mode == 4 and w.look.fx == 1 and w.look.material == "models/" .. side
+			dupes = dupes and w.EntityMods.colour and w.EntityMods.colour.Color == side and w.EntityMods.colour ~= old[1].EntityMods.colour
+			if w.look.subs[1] then rims[w.look.subs[1]] = true end
+		end
+		ok(same, ("%d a side: new wheels keep the colour, transparency and material of the old ones on their side"):format(n))
+		ok(dupes, ("%d a side: and a dupe keeps it"):format(n))
+		if n == #old / 2 then local c = 0 for _ in pairs(rims) do c = c + 1 end ok(c == #old, "each wheel takes after its own predecessor, " .. c) end
+		for _, w in ipairs(old) do w.removed = nil end
+	end
+	base.Constraints = {}
+end
 
 -- a hull resting on the floor would put its wheels in the ground: the preview warns, deploying refuses
 util.TraceLine = function(t)

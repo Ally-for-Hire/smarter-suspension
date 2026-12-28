@@ -6,7 +6,8 @@ local R = {}
 local sqrt, max, min, abs, floor, sin, cos, rad, deg = math.sqrt, math.max, math.min, math.abs, math.floor, math.sin, math.cos, math.rad, math.deg
 R.G, R.STEP, R.TICK = 600, 2, 0.015
 -- height of a wheel of radius r rolling over ground heights g[0..n] (every STEP units)
-function R.envelope(g, n, r)
+-- pause (optional): called often, for a caller that spreads the work
+function R.envelope(g, n, r, pause)
 	local e, reach, drop = {}, floor(r / R.STEP), {}
 	for k = 0, reach do drop[k] = sqrt(max(0, r * r - (k * R.STEP) ^ 2)) - r end
 	local flat = true
@@ -14,10 +15,11 @@ function R.envelope(g, n, r)
 		local u = g[i] or 0
 		for k = -reach, reach do local h = g[i + k] if h and h > 0 then u = max(u, h + drop[k < 0 and -k or k]) end end
 		e[i] = max(u, 0)
+		if pause and i % 100 == 99 then pause() end
 	end
 	return e
 end
-function R.course(c, lane, r)
+function R.course(c, lane, r, pause)
 	local n = floor(c.len / R.STEP) local out, raw = {}, {}
 	for side = 1, 2 do -- 1 left, 2 right
 		local g = {} for i = 0, n do g[i] = 0 end
@@ -31,7 +33,7 @@ function R.course(c, lane, r)
 				local u = abs(i * R.STEP - b[2]) / b[3]
 				local h = u >= 1 and 0 or u > 0.75 and b[4] * (1 - u) * 4 or u > 0.25 and b[4] + (b[5] - b[4]) * (0.75 - u) * 2 or b[5]
 				g[i] = max(g[i] or 0, h) end end end
-		out[side], raw[side] = R.envelope(g, n, r), g
+		out[side], raw[side] = R.envelope(g, n, r, pause), g
 	end
 	return out, n, raw
 end
@@ -171,7 +173,7 @@ end
 function R.setcourse(c, lane, v, pause) -- the ground under each wheel size, worked out once per lane
 	c.known = c.known or {}
 	local known = c.known[lane] or {} c.known[lane], c.path = known, known
-	for _, w in ipairs(v.wheels) do if not known[w.r] then known[w.r], known.n, known.raw = R.course(c, lane, w.r) if pause then pause() end end end
+	for _, w in ipairs(v.wheels) do if not known[w.r] then known[w.r], known.n, known.raw = R.course(c, lane, w.r, pause) end end
 	c.raw = known.raw
 	return c
 end

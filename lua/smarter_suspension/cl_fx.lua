@@ -646,7 +646,7 @@ local function drawGenerated(view, base)
 	local g = view.gen
 	local fW, rW, uW = dir(base, view.fwd):GetNormalized(), dir(base, view.right):GetNormalized(), dir(base, view.up):GetNormalized()
 	local ang = fW:AngleEx(uW)
-	local model = g.model ~= "" and g.model or Shape.MODELS[1]
+	local model = g.model ~= "" and g.model or Shape.MODELS[1][1]
 	for i, st in ipairs(view.stations) do
 		local pos = base:LocalToWorld(st.cL)
 		local col = FX.hoverStation == i and WHITE or AMBER

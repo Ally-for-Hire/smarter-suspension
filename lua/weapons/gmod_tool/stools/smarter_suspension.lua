@@ -179,11 +179,16 @@ if SERVER then
 		for _, st in ipairs(job.plan.stations) do if not canUse(job.ply, st.wheel) then return false end end
 		return true
 	end
+	-- Rolling slowly counts too: stock tyres that are not spheres creep on flat ground by themselves, on a plain Axis as well (14 to 34
+	-- units/s measured on a dedicated server), so such a vehicle never stands still.
+	local CREEP = 40
 	local function resting(base)
 		local po = base:GetPhysicsObject()
-		return IsValid(po) and (not po:IsMoveable() or po:GetVelocity():Length() < 5 and po:GetAngleVelocity():Length() < 5)
+		if not IsValid(po) then return false end
+		local v = po:GetVelocity()
+		return not po:IsMoveable() or v:Length() < CREEP and math.abs(v.z) < 5 and po:GetAngleVelocity():Length() < 5
 	end
-	-- swaps it in once the vehicle has stood still for a second: changing springs on a moving one would kick it
+	-- swaps it in once the vehicle has rested for a second: changing springs on a moving one would kick it
 	local function deliver(job)
 		if not job.building then
 			if not standing(job) then return drop(job) end
@@ -241,24 +246,26 @@ if SERVER then
 			table.remove(list, 1)
 			if job.found then deliver(job) else drop(job) end
 		end
-		timer.Simple(0, function() work(ply) end)
+		SmarterSuspension.NextTick(function() work(ply) end)
 	end
 
 	-- The job that tunes what Build is about to make, or nil when it needs none. Called before the build, so the search reads the
 	-- vehicle as the player placed it. Building again carries on with the same search unless the vehicle has changed.
+	-- Second: the layout of the wheels the tool is about to make (SS.Generate), so that Build need not work it out again.
 	local function tune(ply, base, wheels, cfg)
 		local list
 		if #wheels > 0 then list = {} for i, w in ipairs(wheels) do list[i] = w end end
 		local plan
 		if list then plan = SmarterSuspension.Plan(base, list, cfg) else plan = SmarterSuspension.PlanGenerated(base, cfg) end
 		if not plan then return end
+		local gen = plan.gen
 		local look, old = SmarterSuspension.Look(plan, cfg), tuning[base]
 		local wants = SmarterSuspension.WantsTuning(plan, cfg)
 		if old then
-			if wants and not old.found and SmarterSuspension.SameLook(old.look, look) then return old end
+			if wants and not old.found and SmarterSuspension.SameLook(old.look, look) then return old, gen end
 			drop(old)
 		end
-		if not wants then return end
+		if not wants then return nil, gen end
 		local job = { ply = ply, base = base, look = look, share = 0 }
 		local function rest(share)
 			job.share = share or job.share
@@ -267,17 +274,17 @@ if SERVER then
 		end
 		job.co = coroutine.create(function()
 			if list then return SmarterSuspension.Tailor(base, list, cfg, rest) end
-			return SmarterSuspension.TailorGenerated(base, cfg, rest)
+			return SmarterSuspension.TailorGenerated(base, cfg, rest, gen)
 		end)
-		if not slice(job) then return end -- settled at once: Build uses what it found
+		if not slice(job) then return nil, gen end -- settled at once: Build uses what it found
 		tuning[base] = job
 		if queues[ply] then
 			table.insert(queues[ply], job)
 		else
 			queues[ply], running = { job }, running + 1
-			timer.Simple(0, function() work(ply) end)
+			SmarterSuspension.NextTick(function() work(ply) end)
 		end
-		return job
+		return job, gen
 	end
 
 	function TOOL:SSBuild()
@@ -298,10 +305,10 @@ if SERVER then
 			notify(ply, "Left click the wheels first, or Shift + right click the baseplate to have the tool make them.", N_HINT)
 			return false
 		end
-		local build = #wheels == 0 and function(...) return SmarterSuspension.BuildGenerated(ply, self.SSBase, ...) end
-			or function(...) return SmarterSuspension.Build(ply, self.SSBase, wheels, ...) end
 		local cfg = self:SSSettings()
-		local job = tune(ply, self.SSBase, wheels, cfg)
+		local job, gen = tune(ply, self.SSBase, wheels, cfg)
+		local build = #wheels == 0 and function(c, done, failed) return SmarterSuspension.BuildGenerated(ply, self.SSBase, c, done, failed, gen) end
+			or function(...) return SmarterSuspension.Build(ply, self.SSBase, wheels, ...) end
 		if job then job.building, job.plan, job.parts = true, nil, nil end
 		local plan, result = build(cfg, function(p, parts)
 			if job then job.building, job.plan, job.parts = false, p, parts end

@@ -1,11 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.11.0
 
 - **No Optimize button any more: it happens by itself.** Build puts a working suspension under the vehicle at once, the tool tunes it in
-  the background while you drive, and swaps the result in the next time you stand still for a second. One undo takes it all back, and
+  the background while you drive, and swaps the result in the next time you stand still (or only creep) for a second. One undo takes it all back, and
   no slider of yours is moved. The console command smarter_suspension_optimize is gone. Travel angle moved to the advanced menu,
   and counts only while that menu is open.
+- **No more lag spike when you build.** The first wheels the tool made loaded ten tyre models from disk to pick one (1.4 seconds in
+  one tick on a dedicated server); it now loads the one it uses. The click itself does less, and the tuning rests between slices.
+- **Wheels keep their look.** Build again and the new wheels take the colour, transparency, material and skin of the old ones
+  nearest to them, in dupes too.
+- **Wheels the tool makes stay frozen** until you unfreeze the vehicle, also when the hull was not frozen.
 - **The motion preview no longer errors** on a picked vehicle none of whose wheels it can animate: it shows the example tank.
 - **A suspension worked out for your vehicle alone.** The tool works out where every
   rope and spring ends, how stiff and how damped each one is, and the preload, by test driving hundreds of layouts in a model of

@@ -8,13 +8,14 @@ local M = {}
 M.R_MIN, M.R_MAX = 1, 200 -- Make Spherical's own limits on a sphere's radius
 M.SPHERE_MOD = "MakeSphericalCollisions" -- Make Spherical's dupe modifier; its data format is kept exactly
 M.MARK_MOD = "SmarterSuspensionWheel" -- marks the wheels this tool made, so deploying again can replace them
--- Stock tyres and wheels (Garry's Mod's own PHX and Half-Life 2 content); ones a game lacks are skipped.
+-- Stock tyres and wheels (Garry's Mod's own PHX and Half-Life 2 content) with their diameter and axle (1 x, 2 y, 3 z), read off the
+-- models in the game. Written down because measuring them means loading all ten from disk: 1.4 s in one tick on a dedicated server.
 M.MODELS = {
-	"models/props_phx/wheels/moped_tire.mdl", "models/props_phx/smallwheel.mdl", "models/props_phx/normal_tire.mdl",
-	"models/props_phx/wheels/drugster_front.mdl", "models/props_phx/wheels/drugster_back.mdl",
-	"models/props_vehicles/tire001c_car.mdl", "models/props_phx/wheels/trucktire.mdl",
-	"models/props_phx/wheels/trucktire2.mdl", "models/props_vehicles/apc_tire001.mdl",
-	"models/props_phx/wheels/monster_truck.mdl",
+	{ "models/props_phx/wheels/moped_tire.mdl", 38.4, 3 }, { "models/props_phx/smallwheel.mdl", 19.3, 3 },
+	{ "models/props_phx/normal_tire.mdl", 34.1, 3 }, { "models/props_phx/wheels/drugster_front.mdl", 34.2, 3 },
+	{ "models/props_phx/wheels/drugster_back.mdl", 49.6, 3 }, { "models/props_vehicles/tire001c_car.mdl", 28.5, 1 },
+	{ "models/props_phx/wheels/trucktire.mdl", 49.8, 3 }, { "models/props_phx/wheels/trucktire2.mdl", 49.9, 3 },
+	{ "models/props_vehicles/apc_tire001.mdl", 64.6, 1 }, { "models/props_phx/wheels/monster_truck.mdl", 125.6, 3 },
 }
 
 function M.clampRadius(r)
@@ -40,18 +41,16 @@ function M.turnFor(axle)
 	return 0, 0, 0
 end
 
--- The model nearest a diameter. bounds(model) gives its mins, maxs (nil if the game does not have it).
-function M.pick(d, bounds)
-	local best, bestGap
-	for _, m in ipairs(M.MODELS) do
-		local mn, mx = bounds(m)
-		if mn then
-			local _, md = M.axleOf(mn, mx)
-			local gap = math.abs(math.log(math.max(md, 1e-3) / d)) -- nearest by ratio: 30 vs 40 as near as 300 vs 400
-			if not bestGap or gap < bestGap then best, bestGap = m, gap end
-		end
+-- The model nearest a diameter that the game has, and its axle. has(model) loads it, so only the likely ones are asked for.
+function M.pick(d, has)
+	local order = {}
+	for i, m in ipairs(M.MODELS) do order[i] = { math.abs(math.log(m[2] / d)), i } end -- nearest by ratio: 30 vs 40 as near as 300 vs 400
+	table.sort(order, function(a, b) return a[1] < b[1] end)
+	for _, o in ipairs(order) do
+		local m = M.MODELS[o[2]]
+		if has(m[1]) then return m[1], m[3] end
 	end
-	return best or M.MODELS[1]
+	return M.MODELS[1][1], M.MODELS[1][3]
 end
 
 -- Make Spherical's dupe data for a sphere of radius r and mass m (its format, field for field).

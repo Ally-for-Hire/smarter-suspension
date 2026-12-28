@@ -203,6 +203,9 @@ each other, and **not props either**, so they sink through ramps and bridges mad
 | Tank: each side spins together | the bearing, plus one ball socket from each wheel to a **hub wheel** on its side, every rotation locked and movement free: the side turns as one, like a track, while each wheel still rides its own spring. The hub is the middle wheel when a side has an odd count (3 or 5) and the rearmost when even (2 or 4). Drive the hub wheels |
 | Car: no axle bearings | no bearing: your own steering or axle constraints must hold the wheel upright, or it flops over |
 
+Wheels the tool makes start frozen, like the hull, until you unfreeze the vehicle. When you build again, the new ones take the colour,
+transparency and material of the old wheel nearest on the same side.
+
 Rebuilding replaces what the tool built before, with one exception: the default Tank choice leaves wheel-to-wheel
 links alone, so track links you made yourself survive. To go from linked back to separate wheels, press **Remove
 suspension** first. Tank choices also clear any other constraints between those wheels
@@ -335,8 +338,8 @@ How it is worked out, and why wheel count and size matter:
   the spring of every axle end, how stiff and how damped each one is, and the preload that holds each wheel's true share of
   the weight. It test drives some hundreds of layouts in a model checked against a dedicated server, forwards and in reverse,
   over bumps, obstacles, waves and hills, and refuses any that could shake, collapse, lean far or fall over. That takes two
-  to five minutes for most vehicles while you drive on ordinary springs (it uses at most 4 ms of each server tick, and a player's
-  vehicles take turns). Then it waits until the vehicle has stood still for a second and swaps the springs. It never moves a lever
+  to five minutes for most vehicles while you drive on ordinary springs (it uses about 4 ms of each server tick, and a player's
+  vehicles take turns). Then it waits until the vehicle has stood still for a second (slow creeping counts) and swaps the springs. It never moves a lever
   of yours. Building again carries on with the same search; changing the wheels or the weight starts a new one. No two
   vehicles get the same suspension, and it travels with an AdvDupe2 dupe.
 - **Two sliders then choose, without another search.** The tool keeps a list of suspensions that all passed its test drive.
@@ -437,7 +440,7 @@ w = half the distance between the outer wheels, r = hull weight per wheel / whee
 
 ## Server owners
 
-- Lua only (under 550 KB, a third of it translations), no content, no dependencies. After building nothing runs on the server: a suspension is plain
+- Lua only (under 550 KB, a third of it translations), no content, no dependencies. Once a vehicle is tuned nothing runs on the server: a suspension is plain
   stock constraints, counted under each player's constraints for cleanup and undo, and a generated wheel has no
   server-side per-tick code.
 - Generated wheels count toward each player's prop limit (`sbox_maxprops`, admin mods' exemptions included); a

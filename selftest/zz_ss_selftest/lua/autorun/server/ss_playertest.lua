@@ -47,17 +47,28 @@ local function watchSwaps()
 	local swap = SmarterSuspension.Swap
 	function SmarterSuspension.Swap(ply, plan, onBuilt, ...)
 		local base = plan.base
-		local w = { frozen = not base:GetPhysicsObject():IsMoveable(), z = base:GetPos().z, up = base:GetUp(), hop = 0, tilt = 0, speed = 0, ends = CurTime() + 2 }
+		local w = { frozen = not base:GetPhysicsObject():IsMoveable(), z = base:GetPos().z, up = base:GetUp(), v = base:GetVelocity(), hop = 0, tilt = 0, speed = 0, ends = CurTime() + 2 }
 		local id = "ss_swap_" .. base:EntIndex()
 		hook.Add("Tick", id, function()
 			if not IsValid(base) or CurTime() > w.ends then hook.Remove("Tick", id) return end
 			w.hop = math.max(w.hop, math.abs(base:GetPos().z - w.z))
 			w.tilt = math.max(w.tilt, math.deg(math.acos(math.min(1, base:GetUp():Dot(w.up)))))
-			w.speed = math.max(w.speed, base:GetVelocity():Length())
+			w.speed = math.max(w.speed, (base:GetVelocity() - w.v):Length())
 		end)
 		return swap(ply, plan, function(p, ...) w.plan = p swaps[base] = w return onBuilt(p, ...) end, ...)
 	end
 end
+
+-- the longest tick from the first click on (loading the map is not ours): the background search must never hold the server up
+local longest, last, timing = 0, nil, false
+hook.Add("Tick", "ss_player_ticks", function()
+	local t = SysTime()
+	if last and timing then
+		longest = math.max(longest, t - last)
+		if t - last > 0.3 then log("long tick: %.2f s at %.1f s, during: %s", t - last, CurTime(), journey) end
+	end
+	last = t
+end)
 
 local wait = coroutine.yield -- seconds
 local function tool() return bot:GetTool(MODE) end
@@ -102,6 +113,7 @@ local function prop(model, pos, ang, mass)
 	e:SetModel(model) e:SetPos(pos) e:SetAngles(ang) e:Spawn() e:Activate()
 	e:SetCreator(bot)
 	e:GetPhysicsObject():SetMass(mass)
+	duplicator.StoreEntityModifier(e, "mass", { Mass = mass }) -- as the Weight tool does: without it a dupe forgets the weight
 	e:GetPhysicsObject():EnableMotion(false)
 	bot:AddFrozenPhysicsObject(e, e:GetPhysicsObject())
 	return e
@@ -146,7 +158,8 @@ local function stands(e, g)
 end
 local function measure(l)
 	local h, tilt, speed = stands(l.e, l.g)
-	check(h > l.lo and tilt < 3 and speed < 5, "%s: stands %.1f above the ground, tilted %.2f deg, moving %.1f", l.name, h, tilt, speed)
+	-- the player's tyres here are not spheres: they creep at up to 34 units/s on flat ground, on a plain Axis too
+	check(h > l.lo and tilt < 3 and speed < 40 and math.abs(l.e:GetVelocity().z) < 5, "%s: stands %.1f above the ground, tilted %.2f deg, moving %.1f", l.name, h, tilt, speed)
 end
 local function has(step, text) return table.concat(step.said, " "):lower():find(text, 1, true) ~= nil end
 
@@ -156,6 +169,7 @@ local function story()
 	bot:SelectWeapon("gmod_tool")
 	wait(1)
 	check(bot:GetActiveWeapon():GetClass() == "gmod_tool" and bot:GetActiveWeapon():GetMode() == MODE, "the bot holds the tool")
+	timing = true
 	local later = {}
 	local function settle(name, e, g, lo) later[#later + 1] = { name = name, e = e, g = g, lo = lo or 5 } end
 
@@ -165,6 +179,9 @@ local function story()
 	local s = onPlate("E + right click", e1, IN_ATTACK2, IN_USE)
 	check(has(s, "suspension built"), "following the page builds")
 	check(has(s, "unfreeze"), "after building, the player is told to unfreeze the hull")
+	local loose = 0
+	for _, w in ipairs(SmarterSuspension.GeneratedWheels(e1)) do if w:GetPhysicsObject():IsMotionEnabled() then loose = loose + 1 end end
+	check(loose == 0, "the made wheels are frozen too (%d are not)", loose)
 	check(unfreezeAll(e1) > 0, "R with the physgun frees it")
 	settle("follows the page", e1, g1)
 
@@ -275,13 +292,15 @@ local function story()
 	unfreezeAll(e9)
 	settle("made wheels, tuned", e9, g9)
 	local made = SmarterSuspension.GeneratedWheels(e9)
-	for _ = 1, 240 do if swaps[e8] and swaps[e9] then break end wait(1) end
+	local from = CurTime()
+	for _ = 1, 420 do if swaps[e8] and swaps[e9] then break end wait(1) end -- the vehicles before these are tuned first
+	log("both swapped after %.0f s", CurTime() - from)
 	wait(3)
 	for _, l in ipairs({ { "own wheels", e8 }, { "made wheels", e9 } }) do
 		local w = swaps[l[2]]
 		check(w ~= nil, "%s: swapped in by itself", l[1])
 		if w then
-			check(not w.frozen and w.hop < 1.5 and w.tilt < 1.5 and w.speed < 25, "%s: the swap moves the hull %.2f units, tilts it %.2f deg, at most %.1f units/s", l[1], w.hop, w.tilt, w.speed)
+			check(not w.frozen and w.hop < 1.5 and w.tilt < 1.5 and w.speed < 25, "%s: the swap moves the hull %.2f units, tilts it %.2f deg, changes its speed by %.1f units/s at most", l[1], w.hop, w.tilt, w.speed)
 			log("%s: held springs %s, %d constraints", l[1], tostring(w.plan.stations[1].stop ~= nil), w.plan.created)
 			check(w.plan.tailored ~= nil, "%s: with its own suspension", l[1])
 		end
@@ -331,12 +350,26 @@ local function story()
 	journey = "changes a setting on the standing vehicle"
 	cv[MODE .. "_gen_wheels"] = 3
 	clear(e1)
+	for _, w in ipairs(SmarterSuspension.GeneratedWheels(e1)) do
+		w:SetRenderMode(RENDERMODE_TRANSALPHA) w:SetColor(Color(200, 30, 30, 90)) w:SetMaterial("phoenix_storms/stripes")
+	end
+	e1:GetPhysicsObject():EnableMotion(false) -- three bigger wheels a side need more room under the hull
+	bot:AddFrozenPhysicsObject(e1, e1:GetPhysicsObject())
+	e1:SetPos(e1:GetPos() + Vector(0, 0, 40))
 	onPlate("Shift + right click the plate", e1, IN_ATTACK2, IN_SPEED)
 	s = onPlate("E + right click", e1, IN_ATTACK2, IN_USE)
-	check(has(s, "suspension built: 6 wheels"), "a standing vehicle rebuilds with the new wheel count")
+	check(has(s, "suspension built: 6 wheels"), "a lifted vehicle rebuilds with the new wheel count")
+	local alike, new = 0, SmarterSuspension.GeneratedWheels(e1)
+	for _, w in ipairs(new) do
+		local c = w:GetColor()
+		if c.r == 200 and c.g == 30 and c.a == 90 and w:GetRenderMode() == RENDERMODE_TRANSALPHA and w:GetMaterial() == "phoenix_storms/stripes" then alike = alike + 1 end
+	end
+	check(#new == 6 and alike == 6, "%d of %d new wheels keep the colour, transparency and material of the old ones", alike, #new)
+	unfreezeAll(e1)
 
 	wait(5)
 	for _, l in ipairs(later) do measure(l) end
+	check(longest < 1.5, "the longest server tick was %.2f s", longest)
 	journey = "takes it apart"
 	s = onPlate("E + R", e1, IN_RELOAD, IN_USE)
 	check(has(s, "removed 6"), "E + R takes the made wheels away")
