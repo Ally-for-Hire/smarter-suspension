@@ -70,8 +70,9 @@ materials or sounds to download (everything used is stock Half-Life 2).
    props, other vehicles' wheels, sprockets and idlers are left out. **Left click** a wheel to add it or leave it out.
 3. **Right click it again** to build, then unfreeze it the same way: your wheels are frozen too.
 
-**Best settings in one press:** pick the baseplate (and your wheels, if you placed them), press **Optimize suspension for
-baseplate**, then build. On a baseplate that already has this tool's suspension it finds the wheels itself.
+**Then just drive.** Build puts a working suspension under the vehicle at once. In the background the tool then test drives
+hundreds of suspensions on a model of your vehicle, and swaps the best one in by itself while you stand still for a second. One undo
+takes it all back.
 
 Too much lean or too bumpy? Move **Firmness** in the tool menu and build again; the preview shows the change first.
 
@@ -221,14 +222,16 @@ All settings are in the tool menu, under the motion preview (see [See it move](#
 read: each slider shows what its value will do as you drag it, and every control explains itself when you hover over
 it. Right click any slider to reset it.
 
-**The menu starts simple:** the preview, Build, Optimize with its three boxes, Remove, four ride sliders and the Wheels choice.
+**The menu starts simple:** the preview, Build, Remove, the levers for the ride and the Wheels choice.
 Everything else is under **Show every setting**.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Firmness | 50 | How far the hull may lean in a hard turn, the same for ordinary and optimized springs: 0 about 3°, 50 about 0.55°, 100 about 0.2°. Firmer stays flatter and feels the bumps more |
-| Steady in reverse | 50 | Works after Optimize: 0 is smoothest forwards, 100 is as smooth in reverse as your vehicle can be (see [Tuning](#tuning)) |
+| Firmness | 50 | How far the hull may lean in a hard turn: 0 about 3°, 50 about 0.55°, 100 about 0.2°. Firmer stays flatter and feels the bumps more |
+| Steady in reverse | 50 | Works on a tuned vehicle: 0 is smoothest forwards, 100 is as smooth in reverse as your vehicle can be (see [Tuning](#tuning)) |
 | Ride height | 0 | Raise (+) or lower (-) the hull from where you built it |
+| Stand still on flat ground | On | Works on a tuned vehicle: the hull stays level on flat ground until a push is hard enough (see [Tuning](#tuning)) |
+| The tool may change wheel weight | Off | On: tuning also picks the wheels' weight |
 | Travel angle (deg) | 0 | 0 = wheels move straight up and down; above 0 they rise backwards, like trailing arms, and climb kerbs and steps more easily. Above 20 a tilted axis puts part of the driving force on the springs and driven wheels shake in turns (the tool warns) |
 | Track length | 0 | Length of track the generated wheels stand in for (16 to 8000); 0 = 85% of the hull, centred under the weight |
 | Wheels per side | 0 | Wheels along it on each side (2 to 18); 0 = the optimal count (5 when they fit) |
@@ -273,6 +276,7 @@ automatic. With every dropdown closed, a build is the same as a simple-menu buil
 | Front / rear balance | Firmest rear that costs no ride | Front stiffness bias (+ front firmer); the hull stays level either way |
 | Spring rule | Same bounce rate on every wheel | Tick for the same spring constant everywhere |
 | **Geometry** | | |
+| Travel angle (a plain slider) | 10 degrees, for ordinary springs only: a tuned suspension brings its own | See above |
 | Travel angle from bump height | Off: the Travel angle slider is used | Design bump height; the angle is derived from it and the wheel radius |
 | Wheel radius | Measured from each wheel | One radius for every wheel |
 | Arm length | 1000 | Length of the invisible locating ropes; shorter swings the wheel in an arc |
@@ -328,14 +332,15 @@ How it is worked out, and why wheel count and size matter:
 
 ## Tuning
 
-- **Quickest: press Optimize suspension for baseplate.** It works out a suspension for that vehicle alone: where both ropes and
+- **It happens by itself.** After Build the tool works out a suspension for that vehicle alone: where both ropes and
   the spring of every axle end, how stiff and how damped each one is, and the preload that holds each wheel's true share of
   the weight. It test drives some hundreds of layouts in a model checked against a dedicated server, forwards and in reverse,
   over bumps, obstacles, waves and hills, and refuses any that could shake, collapse, lean far or fall over. That takes two
-  to five minutes for most vehicles while you play on (it uses at most 4 ms of each server tick). Press it again while it
-  works to take the best one so far, or later to go on from there: it never ends up rougher than what you had. No two
-  vehicles get the same one, and a dupe or save keeps it.
-- **Two sliders then choose, without another search.** Optimize keeps a list of suspensions that all passed its test drive.
+  to five minutes for most vehicles while you drive on ordinary springs (it uses at most 4 ms of each server tick, and a player's
+  vehicles take turns). Then it waits until the vehicle has stood still for a second and swaps the springs. It never moves a lever
+  of yours. Building again carries on with the same search; changing the wheels or the weight starts a new one. No two
+  vehicles get the same suspension, and it travels with an AdvDupe2 dupe.
+- **Two sliders then choose, without another search.** The tool keeps a list of suspensions that all passed its test drive.
   Move a slider, read the figures under it, then Build.
   - **Firmness** says how far the hull may lean in a hard turn, exactly as it does for ordinary springs. You get the calmest
     suspension within that. In the tool's model it is never rougher than ordinary springs at the same Firmness. Where even
@@ -346,16 +351,15 @@ How it is worked out, and why wheel count and size matter:
   - **What soft buys, and what it costs.** Four tanks in the tool's model at Firmness 0 against 50: 25 to 40% calmer over rows of
     bumps, but 10 to 46% rougher on long waves, single obstacles and hills, and a deeper nod after braking. Go soft for a field
     of small bumps, stay near 50 for everything else.
-- **If ordinary springs are as good, it says so** and sets them for a steady gun instead: it moves Firmness, sets Travel angle to
-  10, and keeps the setting where a gun that can turn 10 degrees a second wanders least off its aim. Untick **Use the
-  optimized suspension** to feel ordinary springs at any time.
+- **If ordinary springs are as good, it says so** and leaves what you built. To feel ordinary springs at any time, untick **Tune the
+  ride for this vehicle** in the advanced menu and build. Setting a spring there by hand keeps ordinary springs too.
 - **Stand still on flat ground** (on): the hull stays as level on flat ground as on a plain Axis, to a few tenths of a degree, and the
   wheels still give way over bumps. Each spring is squeezed past the load it carries, against a second spring that only pulls and stops
   the wheel at its built height, so nothing moves until a push beats the squeeze. That is one constraint more a wheel: 50 for a tank with
   ten wheels. Off is calmer over bumps for most vehicles and gets over more of the tallest ones (30 to 40 units). No new search is needed:
-  change it, then Build. Optimize leaves these springs out where they do not help: a hull more than 4.5 times as heavy as its wheels,
+  change it, then Build. The tool leaves these springs out where they do not help: a hull more than 4.5 times as heavy as its wheels,
   very heavy hulls, or a Firmness they cannot meet. There the box changes nothing.
-- **Your wheels keep their weight** unless you tick **Optimize may change wheel weight**; then Build sets it. Light wheels shake
+- **Your wheels keep their weight** unless you tick **The tool may change wheel weight**; then tuning sets it. Light wheels shake
   the hull least: when it may choose, the search takes wheels of about 2 to 5% of the hull each. A heavier baseplate rides
   better mostly when the wheels are heavy for it. In the tool's model, with 50 kg wheels, hulls of 300, 600, 1200 and 2400 kg
   turned 30, 25, 18 and 15 degrees a second over the same ground; with the wheels' weight free, all four came to 15 to 19.
@@ -367,7 +371,7 @@ How it is worked out, and why wheel count and size matter:
   - **Reach or turning, your choice.** The same four hulls on four wheels a side, spread over nine tenths of the hull, got over 46 of the
     48 rows, about 9% faster, and three of them shook 10 to 27% less again. But at part throttle they hardly turned on the spot: 20 to
     320 degrees in 4 seconds instead of 440 to 740. To try it, set Wheels per side to 4, drag Track length until the ghost wheels
-    nearly reach the hull's ends, and press Optimize again.
+    nearly reach the hull's ends, and build again.
 - **For a gun, softer than you would think.** One 10-wheel tank driven over the same rough ground on a dedicated server:
   a stabilised gun wandered least at Firmness 10 to 30, about 20% more at 50 and about twice as much at 100, where
   little room is left for damping. Wheels that rise backwards help too, but only driving forwards: at 20 degrees the

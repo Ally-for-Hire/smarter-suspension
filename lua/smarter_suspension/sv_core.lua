@@ -701,7 +701,7 @@ function SS.Plan(base, wheels, cfg, opts)
 	-- has already dealt with is a note: a sound build shows no warnings.
 	local function warn(text) plan.warnings[#plan.warnings + 1] = text end
 	local function note(text) plan.notes[#plan.notes + 1] = text end
-	if unused then warn(unused) end -- it was optimized, and this is why that is not what Build will make
+	if unused then note(unused) end -- it was tuned, and this is why that is not what Build will make now
 	if plan.lifted then
 		local up_ = 0
 		for _ in pairs(plan.lifted) do up_ = up_ + 1 end
@@ -1145,6 +1145,15 @@ local function spend(cost)
 	paceUsed = paceUsed + cost
 end
 
+local function putBack(masses)
+	for _, om in ipairs(masses) do
+		if IsValid(om[1]) then
+			om[1]:GetPhysicsObject():SetMass(om[2])
+			if duplicator then duplicator.StoreEntityModifier(om[1], "mass", { Mass = om[2] }) end
+		end
+	end
+end
+
 local function create(ply, plan, job)
 	local base = plan.base
 	local created = job.created
@@ -1216,8 +1225,20 @@ local function create(ply, plan, job)
 		alive()
 		keep(link(plan.stations[l[1]].wheel, plan.stations[l[2]].wheel, plan.nocollide))
 	end
-	if IsValid(ply) then
+	-- What a later SS.Swap puts in this build's place. The player pressed Build once, so one undo takes back whichever stands.
+	plan.entry = job.entry or { parts = {}, masses = {} }
+	if job.entry then
+		plan.entry.parts = created
+		for _, om in ipairs(oldMasses) do table.insert(plan.entry.masses, 1, om) end -- the oldest is put back last
+		if IsValid(ply) then for _, c in ipairs(created) do ply:AddCleanup("constraints", c) end end
+	elseif IsValid(ply) then
+		local entry = plan.entry
 		undo.Create("Smarter Suspension")
+		undo.AddFunction(function()
+			for _, c in ipairs(entry.parts) do if IsValid(c) then c:Remove() end end
+			putBack(entry.masses)
+			return #entry.parts > 0
+		end)
 		for _, c in ipairs(created) do
 			undo.AddEntity(c)
 			ply:AddCleanup("constraints", c)
@@ -1229,14 +1250,7 @@ local function create(ply, plan, job)
 			end)
 		end
 		if #oldMasses > 0 then
-			undo.AddFunction(function()
-				for _, om in ipairs(oldMasses) do
-					if IsValid(om[1]) then
-						om[1]:GetPhysicsObject():SetMass(om[2])
-						duplicator.StoreEntityModifier(om[1], "mass", { Mass = om[2] })
-					end
-				end
-			end)
+			undo.AddFunction(function() putBack(oldMasses) end)
 		end
 		undo.SetPlayer(ply)
 		undo.Finish()
@@ -1254,12 +1268,7 @@ local function cancel(job)
 	job.done = true
 	if jobOf[job.base] == job then jobOf[job.base] = nil end
 	for _, c in ipairs(job.created) do if IsValid(c) then c:Remove() end end
-	for _, om in ipairs(job.oldMasses) do
-		if IsValid(om[1]) then
-			om[1]:GetPhysicsObject():SetMass(om[2])
-			if duplicator then duplicator.StoreEntityModifier(om[1], "mass", { Mass = om[2] }) end
-		end
-	end
+	putBack(job.oldMasses)
 end
 
 -- Runs one slice of a build. Returns true while it still has work left.
@@ -1329,7 +1338,7 @@ function SS.Build(ply, base, wheels, cfg, onBuilt, onFailed, opts)
 	local gone = {}
 	for _, st in ipairs(plan.stations) do SS.RemoveLinks(st.wheel, base, plan.axles == 0, gone, plan.hull) end
 	if plan.links then SS.RemoveWheelLinks(plan.wheels, gone) end
-	plan.removed, plan.created, plan.ticks, plan.sliceMs = #gone, 0, 0, {}
+	plan.removed, plan.created, plan.ticks, plan.sliceMs, plan.cfg = #gone, 0, 0, {}, cfg
 	for _, e in ipairs(opts and opts.gone or {}) do gone[#gone + 1] = e end -- old generated wheels: wait until gone
 	local spawned = opts and opts.spawned
 	local function failed(p, reason) -- a generated build that fails takes its new wheels with it
@@ -1337,7 +1346,7 @@ function SS.Build(ply, base, wheels, cfg, onBuilt, onFailed, opts)
 		if onFailed then onFailed(p, reason) end
 	end
 	local job = { base = base, plan = plan, created = {}, oldMasses = {}, onBuilt = onBuilt, onFailed = failed,
-		spawned = spawned }
+		spawned = spawned, entry = opts and opts.entry }
 	job.co = coroutine.create(function()
 		local tries = 0
 		if #gone > 0 then coroutine.yield() end -- removed entities go at the end of the frame: never build in it
@@ -1360,6 +1369,17 @@ function SS.Build(ply, base, wheels, cfg, onBuilt, onFailed, opts)
 		timer.Simple(0, drive)
 	end
 	return plan, {}
+end
+
+-- Puts the suspension worked out for this vehicle (SS.Tailor) in the place of the one `plan` built: same wheels, same settings,
+-- same way forward, same undo. Returns nil when there is none it can use; what stands is not touched then.
+function SS.Swap(ply, plan, onBuilt, onFailed)
+	local wheels = {}
+	for i, st in ipairs(plan.stations) do wheels[i] = st.wheel end
+	local opts = { frame = { plan.forward, plan.up, plan.right }, standing = true, entry = plan.entry }
+	local new, err = SS.Plan(plan.base, wheels, plan.cfg, opts)
+	if not new or not new.tailored then return nil, err end
+	return SS.Build(ply, plan.base, wheels, plan.cfg, onBuilt, onFailed, opts)
 end
 
 function SS.Remove(base, wheels)
@@ -1517,6 +1537,9 @@ end
 function SS.Generate(base, cfg)
 	local auto
 	cfg, auto = SS.Effective(cfg or {})
+	-- Automatic: five a side (11 props with the baseplate). On four plates from 500 to 3000 kg four a side that turn as easily were
+	-- rougher. Wheels of a size the player set: as many as fit.
+	if (tonumber(cfg.gen_wheels) or 0) < 1 and (tonumber(cfg.gen_diameter) or 0) <= 0 then cfg = setmetatable({ gen_wheels = 5 }, { __index = cfg }) end
 	if not IsValid(base) or not IsValid(base:GetPhysicsObject()) then return nil, "Select a baseplate (right click)." end
 	if IsValid(base:GetParent()) then return nil, "The baseplate is parented; pick the physical baseplate." end
 	local old, oldSet = SS.GeneratedWheels(base)
@@ -1704,17 +1727,6 @@ function SS.FindWheels(base, allowed)
 	return out
 end
 
--- The steadiest gun this vehicle can have. Tries Firmness from end to end, with the wheels' own masses and with every wheel at
--- half its share of the hull (heavier wheels can take more damping), plans each try exactly as Build would, and keeps the
--- lowest SSMotion.score (how far a gun wanders off its aim over rough ground, a hard turn and a hard stop). Everything else goes back to automatic, which is solved from the vehicle; what is taste or shape
--- stays the player's: ride height, wheel type, wheel size, hull height and a front direction set by hand.
--- wheels: the picked wheels, or nil to plan the ones the tool would make. pause (optional) is called between tries.
--- Returns { set = settings to change, plan, metrics, score } or nil, reason.
-SS.OPTIMAL_RATIO = 2
--- Wheels that rise backwards roll over a lump instead of kicking the hull. Measured natively on one tank over rough ground
--- at 300 units/s (stabilised gun, Firmness 30, weaving and straight): 0 deg 0.31 to 0.39 off, 10 deg 0.27 to 0.33, 20 deg 0.24 to 0.29, but
--- 20 the wrong way (reversing, or the front guessed wrong) 0.49 to 0.61. 10 keeps most of the gain at half the angle.
-SS.OPTIMAL_ANGLE = 10
 -- One suspension for one vehicle (tailor.lua): rope ends, spring ends, springs, damping, preload and wheel mass worked out
 -- for this hull's weight, balance and wheels, for every lean that Firmness can ask for. Kept on the baseplate, dupes included
 -- (record.lua). The springs are worked out again whenever the vehicle or its ride height changes; when none of the layouts
@@ -1722,7 +1734,6 @@ SS.OPTIMAL_ANGLE = 10
 SS.TailorTries = 300
 SS.TailorHand = { "frequency", "damping_ratio", "bias", "mode", "auto_angle", "arm_length", "spring_length",
 	"override_constant", "override_damping", "override_preload" } -- springs set by hand in the advanced menu
-SS.OwnKeys = { "tune_mass", "gen_wheels", "gen_length" } -- kept with it, put back in the menu when the vehicle is picked
 local OWN_MOD = "SmarterSuspensionOwn"
 local FREE = { "own", "asked" } -- who let the search set the wheels' weight: the tool made the wheels, or the player ticked the box
 local tailored = setmetatable({}, { __mode = "k" })
@@ -1814,7 +1825,7 @@ local function refit(base, old, list, stations, cfg, opts, own, offset)
 	local no = refusal(plan)
 	if no then return nil, no end
 	local H, extra, now = inputsOf(base, plan, own, offset)
-	if H.axles ~= old.axles then return nil, "Optimized suspension not used: the wheels stand in other rows now. Press Optimize again." end
+	if H.axles ~= old.axles then return nil, "Build tunes this vehicle again: its wheels stand in other rows now." end
 	local choices = {}
 	for _, c in ipairs(old.layouts) do
 		local P = weighed(c.P, H)
@@ -1829,9 +1840,9 @@ local function refit(base, old, list, stations, cfg, opts, own, offset)
 			if e.lean <= SSTailor.MAX_LEAN then choices[#choices + 1] = e end
 		end
 	end
-	if #choices == 0 then return nil, "Optimized suspension not used: it no longer suits this vehicle. Press Optimize again." end
-	local fit = { free = old.free, own = own, frame = old.frame, count = #list, axles = old.axles, mass = plan.mass, comL = plan.comL, gravity = plan.gravity,
-		cfg = old.cfg, extras = old.extras, stations = {}, layouts = old.layouts, choices = choices, plain = old.plain, offset = offset, kmax = H.kmax, ready = {} }
+	if #choices == 0 then return nil, "Build tunes this vehicle again: it has changed too much." end
+	local fit = { free = old.free, own = own, frame = old.frame, count = #list, axles = old.axles, mass = plan.mass, searched = old.searched, comL = plan.comL, gravity = plan.gravity,
+		cfg = old.cfg, stations = {}, layouts = old.layouts, choices = choices, plain = old.plain, offset = offset, kmax = H.kmax, ready = {} }
 	for i, st in ipairs(plan.stations) do fit.stations[i] = { centerL = st.centerL, radius = st.radius, wheelMass = st.wheelMass } end
 	return fit
 end
@@ -1841,11 +1852,10 @@ local function restore(base)
 	local data = base.EntityMods and base.EntityMods[OWN_MOD]
 	if not data then return nil end
 	local rec = type(data) == "table" and SSRecord.unpack(data.s, SSTailor.KEPT, SSTailor.LEAST, SSTailor.MOST, Vector)
-	if not rec or #rec.settings ~= #SS.TailorHand + #SS.OwnKeys then duplicator.ClearEntityModifier(base, OWN_MOD) return nil end
-	local fit = { free = FREE[rec.free], frame = rec.frame, count = #rec.stations, axles = rec.axles, mass = -1, comL = rec.comL, -- mass -1: work the springs out first
-		cfg = {}, extras = {}, stations = rec.stations, layouts = rec.choices, plain = rec.plain, offset = 0, ready = {} }
+	if not rec or #rec.settings ~= #SS.TailorHand then duplicator.ClearEntityModifier(base, OWN_MOD) return nil end
+	local fit = { free = FREE[rec.free], frame = rec.frame, count = #rec.stations, axles = rec.axles, mass = -1, searched = rec.mass, comL = rec.comL, -- mass -1: work the springs out first
+		cfg = {}, stations = rec.stations, layouts = rec.choices, plain = rec.plain, offset = 0, ready = {} }
 	for i, k in ipairs(SS.TailorHand) do fit.cfg[k] = rec.settings[i] end
-	for i, k in ipairs(SS.OwnKeys) do fit.extras[k] = rec.settings[#SS.TailorHand + i] end
 	tailored[base] = fit
 	return fit
 end
@@ -1853,7 +1863,6 @@ local function store(base, fit)
 	if not (duplicator and duplicator.StoreEntityModifier) then return end
 	local s = {}
 	for i, k in ipairs(SS.TailorHand) do s[i] = fit.cfg[k] end
-	for _, k in ipairs(SS.OwnKeys) do s[#s + 1] = fit.extras[k] or 0 end
 	duplicator.StoreEntityModifier(base, OWN_MOD, { s = SSRecord.pack({ free = fit.free == "own" and 1 or fit.free and 2 or 0, settings = s, frame = fit.frame,
 		mass = fit.mass, comL = fit.comL, plain = fit.plain, axles = fit.axles, stations = fit.stations, choices = fit.layouts }, SSTailor.KEPT) })
 end
@@ -1865,11 +1874,6 @@ if duplicator and duplicator.RegisterEntityModifier then
 	end)
 end
 
--- what the menu needs to show this baseplate's own suspension again (wheel count and so on); nil without one
-function SS.SettingsOf(base)
-	local fit = tailored[base] or restore(base)
-	return fit and fit.extras or nil, fit and fit.free == "own"
-end
 
 local function sprung(w, base) -- it has a suspension, so it may hang or stand away from where the player put it
 	for _, con in pairs(w.Constraints or {}) do
@@ -1883,11 +1887,11 @@ end
 function SS.TailorFor(base, list, centersL, mass, comL, cfg, radii, masses, fwd, opts)
 	local fit = tailored[base] or restore(base)
 	if not fit or num(cfg, "use_optimized") == 0 then return nil end
-	if num(cfg, "axles") == 0 then return nil, "Optimized suspension not used: car wheels are held by your own steering." end
+	if num(cfg, "axles") == 0 then return nil, "Ordinary springs: car wheels are held by your own steering." end
 	for _, k in ipairs(SS.TailorHand) do if math_abs(num(cfg, k) - fit.cfg[k]) > 1e-6 then
-		return nil, "Optimized suspension not used: a spring setting is open in the advanced menu. Close that setting to use it." end end
-	if fit.count ~= #list then return nil, "Optimized suspension not used: other wheels are picked. Pick the same ones, or press Optimize again." end
-	if fwd:Dot(fit.frame[1]) < 0.9 then return nil, "Optimized suspension not used: the front direction has changed. Press Optimize again." end
+		return nil, "Ordinary springs: a spring setting is open in the advanced menu. Close it for a tuned ride." end end
+	if fit.count ~= #list then return nil, "Build tunes this vehicle again: other wheels are picked." end
+	if fwd:Dot(fit.frame[1]) < 0.9 then return nil, "Build tunes this vehicle again: the front direction has changed." end
 	local offset = num(cfg, "ride_offset")
 	-- the wheels keep a weight the player sets, or does not let the tool change
 	local own = fit.free ~= nil and num(cfg, "wheel_ratio") == 0 and (fit.free == "own" or num(cfg, "tune_mass") ~= 0)
@@ -1902,11 +1906,11 @@ function SS.TailorFor(base, list, centersL, mass, comL, cfg, radii, masses, fwd,
 			local side = math.sqrt(math_max(0, d:Dot(d) - r * r))
 			if not used[j] and side <= t.radius and r <= 2 * t.radius + 40 and (not off or side < off) then near, off, rise = j, side, r end
 		end
-		if not near then return nil, "Optimized suspension not used: the wheels have moved. Press Optimize again." end
+		if not near then return nil, "Build tunes this vehicle again: the wheels have moved." end
 		used[near] = true
 		local t = fit.stations[near]
 		local moved = off > 1.5 + rise
-		if opts and opts.frame or not sprung(w, base) then moved = (centersL[i] - t.centerL):Length() > 0.05 end -- it stands where it should be
+		if opts and opts.frame and not opts.standing or not sprung(w, base) then moved = (centersL[i] - t.centerL):Length() > 0.05 end -- it stands where it should be
 		if moved or math_abs(radii[i] - t.radius) > 0.05 * t.radius or not own and math_abs(masses[i] - t.wheelMass) > 0.02 * t.wheelMass then same = false end
 		stations[i] = { centerL = moved and centersL[i] or t.centerL, of = near }
 	end
@@ -1943,7 +1947,8 @@ function SS.Tailor(base, wheels, cfg, pause, opts)
 	local free = opts.own and "own" or num(cfg, "tune_mass") ~= 0 and "asked" or nil
 	local own = free ~= nil and num(cfg, "wheel_ratio") == 0
 	local H, extra, now = inputsOf(base, plan, own, 0)
-	local ordinary = {} -- the springs it gets otherwise, from Firmness 0 to 100
+	-- the springs it gets otherwise, from Firmness 0 to 100. No pause before these are read: the vehicle may drive off.
+	local ordinary = {}
 	for k = 1, 5 do
 		local c = {}
 		for key, v in pairs(cfg) do c[key] = v end
@@ -1951,9 +1956,8 @@ function SS.Tailor(base, wheels, cfg, pause, opts)
 		local p = SS.Plan(base, wheels, c, { plain = true, exclude = opts.exclude, frame = opts.frame }) or plan
 		ordinary[k] = SSTailor.straight(H, 1, 1)
 		for i, w in ipairs(H.wheels) do ordinary[k][w.ax].f, ordinary[k][w.ax].z = p.stations[i].frequency, p.stations[i].zeta end
-		if pause then pause() end
 	end
-	-- what it has already, at each Firmness: pressing Optimize again goes on from there and never ends up rougher
+	-- what it has already, at each Firmness: searching again goes on from there and never ends up rougher
 	local old, from = tailored[base] or restore(base), {}
 	for k = 1, old and old.axles == H.axles and 5 or 0 do
 		from[k] = weighed(pickFor(old.layouts, { firmness = (k - 1) * 25, ride_reverse = cfg.ride_reverse, hold_flat = 0 }, old.plain).P, H)
@@ -1974,81 +1978,55 @@ function SS.Tailor(base, wheels, cfg, pause, opts)
 	for _, c in ipairs(choices or {}) do if (c.P[1].hold or 0) > 0 then gain = 1 end end -- it stands still on flat ground, which ordinary springs do not
 	if gain < 0.05 then return nil, "Ordinary springs suit this vehicle: nothing the tool tried was steadier." end
 	local fig, other = pickFor(choices, cfg, plain), ordinaryAt(plain, num(cfg, "firmness"))
-	local fit = { free = free, own = own, frame = { plan.forward, plan.up, plan.right }, count = #plan.stations, axles = H.axles, mass = plan.mass, comL = plan.comL, gravity = plan.gravity,
-		cfg = {}, extras = {}, stations = {}, layouts = choices, choices = choices, plain = plain, offset = 0, kmax = H.kmax, ready = {} }
+	local fit = { free = free, own = own, frame = { plan.forward, plan.up, plan.right }, count = #plan.stations, axles = H.axles, mass = plan.mass, searched = plan.mass, comL = plan.comL, gravity = plan.gravity,
+		cfg = {}, stations = {}, layouts = choices, choices = choices, plain = plain, offset = 0, kmax = H.kmax, ready = {} }
 	local eff = SS.Effective(cfg)
 	for _, k in ipairs(SS.TailorHand) do fit.cfg[k] = num(eff, k) end
-	for _, k in ipairs(SS.OwnKeys) do fit.extras[k] = tonumber(cfg[k]) or 0 end
 	for i, st in ipairs(plan.stations) do fit.stations[i] = { centerL = st.centerL, radius = st.radius, wheelMass = st.wheelMass } end
 	keep(base, fit)
 	return fig, other
 end
 
--- The same for wheels the tool makes, whose weight the search sets too. Wheels and Track length stay as the player set them; on automatic
--- it takes five a side (11 props with the baseplate), because on four plates from 500 to 3000 kg four a side that turn as easily were
--- rougher. Returns the figures and the settings that make those wheels, or nil and why not.
+-- The same for wheels the tool makes, whose weight the search sets too. Returns the figures, or nil and why not.
 function SS.TailorGenerated(base, cfg, pause)
-	local c = {}
-	for k, v in pairs(cfg) do c[k] = v end
-	if (tonumber(c.gen_wheels) or 0) < 1 and (tonumber(c.gen_diameter) or 0) <= 0 then c.gen_wheels = 5 end -- wheels of a set size: as many as fit
-	local gen, err = SS.Generate(base, c)
+	local gen, err = SS.Generate(base, cfg)
 	if not gen then return nil, err end
-	c.gen_wheels = gen.lay.n
-	local fig, other = SS.Tailor(base, gen.wheels, heldAsPlaced(c), pause, { exclude = gen.oldSet, frame = gen.frame, own = true })
-	return fig, other, { gen_wheels = gen.lay.n }
+	return SS.Tailor(base, gen.wheels, heldAsPlaced(cfg), pause, { exclude = gen.oldSet, frame = gen.frame, own = true })
 end
 
-function SS.Optimize(base, wheels, cfg, pause)
-	local set = { travel_angle = SS.OPTIMAL_ANGLE, manual = "", gen_length = 0, gen_wheels = 0 }
-	-- the front direction is a fact about the vehicle, not a tuning choice
-	if (tonumber(cfg.advanced) or 0) ~= 0 then
-		for k in tostring(cfg.manual or ""):gmatch("[%w_]+") do if k == "direction" then set.manual = k end end
+-- When Build should have a vehicle tuned (the tool does, in the background). A look is what the search depends on.
+function SS.Look(plan, cfg)
+	local look = { mass = plan.mass, comL = plan.comL, forward = plan.forward, stations = {},
+		weigh = num(cfg, "tune_mass") ~= 0 and num(cfg, "wheel_ratio") == 0 }
+	for i, st in ipairs(plan.stations) do look.stations[i] = { centerL = st.centerL, radius = st.radius, wheelMass = st.wheelMass } end
+	return look
+end
+function SS.SameLook(a, b) -- wheels 5 units off still count: a built vehicle settles
+	if #a.stations ~= #b.stations or a.weigh ~= b.weigh or math_abs(a.mass - b.mass) > 0.02 * a.mass or (a.comL - b.comL):Length() > 1.5
+		or a.forward:Dot(b.forward) < 0.9 then return false end
+	for i, s in ipairs(a.stations) do
+		local o = b.stations[i]
+		if (s.centerL - o.centerL):Length() > 5 or math_abs(s.radius - o.radius) > 0.05 * s.radius
+			or math_abs(s.wheelMass - o.wheelMass) > 0.02 * s.wheelMass then return false end
 	end
-	local try = {}
-	for k, v in pairs(cfg) do try[k] = v end
-	for k, v in pairs(set) do try[k] = v end
-	local best, seen, tries = nil, {}, 0
-	local function at(firmness, ratio)
-		local key = firmness .. ":" .. ratio
-		if seen[key] then return seen[key] end
-		if tries > 0 and pause then pause() end
-		tries = tries + 1
-		try.firmness, try.wheel_ratio = firmness, ratio
-		local plan, err
-		if wheels then plan, err = SS.Plan(base, wheels, try) else plan, err = SS.PlanGenerated(base, try) end
-		if not plan then return nil, err end
-		local score, mt, gun = SSMotion.score(plan.vehicle)
-		if plan.ratio < 1 then score = score + 1 end -- heavy wheels shove the hull, which the model's massless wheels do not show
-		seen[key] = { firmness = firmness, ratio = ratio, score = score, metrics = mt, gun = gun, plan = plan }
-		return seen[key]
-	end
-	-- the player's wheels keep their weight unless they let the tool set it; the tool's own are weighed right already
-	local ratios = { wheels and math_max(0, num(cfg, "wheel_ratio")) or 0 }
-	if wheels and num(cfg, "tune_mass") ~= 0 then ratios = { 0, SS.OPTIMAL_RATIO } end
-	for _, ratio in ipairs(ratios) do
-		local top
-		local function consider(f)
-			local r, err = at(f, ratio)
-			if not r then return err end
-			if not top or r.score < top.score - 1e-6 then top = r end
-		end
-		for f = 0, 100, 20 do
-			local err = consider(f)
-			if err then return nil, err end
-		end
-		for _, d in ipairs({ 10, 5 }) do
-			local mid = top.firmness
-			for _, f in ipairs({ mid - d, mid + d }) do
-				if f >= 0 and f <= 100 then
-					local err = consider(f)
-					if err then return nil, err end
-				end
-			end
-		end
-		if not best or top.score < best.score * 0.95 then best = top end -- change the wheels' masses only for a real gain
-	end
-	set.firmness, set.wheel_ratio = best.firmness, best.ratio
-	return { set = set, plan = best.plan, metrics = best.metrics, gun = best.gun, score = best.score, tries = tries }
+	return true
+end
+local ordinaryIsBest = setmetatable({}, { __mode = "k" }) -- searched, and nothing was steadier: not searched again until it changes
+function SS.KeepOrdinary(base, look) ordinaryIsBest[base] = look end
+function SS.KeepsOrdinary(plan, cfg)
+	local look = ordinaryIsBest[plan.base]
+	return look ~= nil and SS.SameLook(look, SS.Look(plan, cfg))
+end
+local HAND = { "frequency", "damping_ratio", "bias", "equal_stiffness", "bump_angle", "arm_length", "spring_length",
+	"override_constant", "override_damping", "override_preload" } -- the dropdowns behind SS.TailorHand
+SS.TUNE_AGAIN = 0.25 -- a guess: past this share of weight gained or lost, layouts found for the old weight are worth another search
+function SS.WantsTuning(plan, cfg)
+	if num(cfg, "use_optimized") == 0 or refusal(plan) or SS.KeepsOrdinary(plan, cfg) then return false end
+	local _, auto = SS.Effective(cfg)
+	for _, name in ipairs(HAND) do if not (auto and auto[name]) then return false end end -- the player sets the springs
+	if not plan.tailored then return true end
+	local fit = tailored[plan.base]
+	return SS.Look(plan, cfg).weigh and not fit.free or math_abs(plan.mass - fit.searched) > SS.TUNE_AGAIN * fit.searched
 end
 
 -- Can the player have `extra` more props? Sandbox's own rule (Player:CheckLimit) asked about the last of them: the

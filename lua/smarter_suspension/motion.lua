@@ -367,13 +367,6 @@ function M.gun(veh)
 	return sqrt(err / count) * 180 / pi, sqrt(rate / count) / tick * 180 / pi
 end
 
--- One number for how good a setup is, lower is better (sv_core.lua SS.Optimize): how far a gun on it wanders off its aim.
--- The hard turn and stop in M.gun are what keep the springs from going too soft. Returns it, the metrics and the wander.
-function M.score(veh)
-	local mt, gun = M.metrics(veh, { bump = 12 }), M.gun(veh)
-	return (mt.tips and 100 or 0) + gun, mt, gun
-end
-
 -- Words for the numbers (shared by the menu, the HUD and the README art).
 M.GRIP = 0.907 -- the most grip any tyre gets in Garry's Mod, in g (measured: handling.lua)
 function M.words(mt, grip)

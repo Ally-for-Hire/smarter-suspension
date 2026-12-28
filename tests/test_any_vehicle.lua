@@ -1,5 +1,5 @@
 -- Any vehicle: fifteen odd builds (weight off centre, tilted and turned baseplates, raised sprockets, a trike, 30 kg to
--- 40 t) through SS.Plan and SS.Optimize, then the Optimize button itself. Entities have real rotations here.
+-- 40 t) through SS.Plan, then Build itself: it builds, tunes in the background and swaps the result in. Entities have real rotations here.
 SysTime = os.clock
 -- luajit tests/test_any_vehicle.lua
 local fails, checks = 0, 0
@@ -75,12 +75,6 @@ for _, f in ipairs(FLEET) do
 	ok(math.abs(worldOf(b, p.right).y) > 0.9999, name .. ": the axle line runs along the axles")
 	ok(math.abs(p.right:Dot(p.up)) < 1e-6 and (p.forward:Cross(p.up) - p.right):Length() < 1e-6, name .. ": square frame")
 	ok(#p.warnings == (name == "tall narrow" and 1 or 0), name .. ": warns only when it will really flip, got " .. #p.warnings)
-	-- optimize: settings the plan really uses, no worse than the defaults by the same score
-	local r = SS.Optimize(b, ws, { advanced = 1, manual = "frequency direction", frequency = 0.5, travel_angle = 45, firmness = 0 })
-	ok(r and r.set.travel_angle == SS.OPTIMAL_ANGLE and r.set.manual == "direction", name .. ": optimize clears hand tuning, keeps the set direction")
-	ok((Mo.score(r.plan.vehicle)) <= Mo.score(p.vehicle) * 1.06, name .. ": the gun is no less steady than on the defaults")
-	local again = SS.Plan(b, ws, { advanced = 0, firmness = r.set.firmness, wheel_ratio = r.set.wheel_ratio, travel_angle = r.set.travel_angle })
-	ok(math.abs(again.stations[1].constant - r.plan.stations[1].constant) < 1e-6, name .. ": Build with those settings makes the same springs")
 end
 for _, f in ipairs(FLEET) do
 	if f[1] == "raised sprockets" then
@@ -129,10 +123,20 @@ do
 	b.GetChildren = old
 end
 
--- the button: finds the wheels an earlier build hung on the baseplate, spreads its tries over ticks, fills the menu
-local queue, notes, cmds, now = {}, {}, {}, 0
-timer = { Simple = function(_, fn) queue[#queue + 1] = fn end }
+-- one press: Build builds at once, the tool tunes the vehicle in the background and swaps the result in when it stands still
+local queue, notes, cmds, now, tick = {}, {}, {}, 0, 0
+timer = { Simple = function(d, fn) queue[#queue + 1] = { now + d, fn } end }
 CurTime = function() return now end
+engine.TickCount = function() return tick end
+local function run(ticks, done) -- the server's ticks, until done() or for so many; returns how many it took
+	for n = 1, ticks do
+		if done and done() then return n end
+		tick, now = tick + 1, now + 0.015
+		local due = queue queue = {}
+		for _, q in ipairs(due) do if q[1] <= now then q[2]() else queue[#queue + 1] = q end end
+	end
+	return done and done() and ticks or nil
+end
 CPPI, CAMI = false, false
 CreateConVar = function(name) return { GetInt = function() return name:find("max_wheels") and 24 or 0 end } end
 local shares, first = {}, nil -- how far a search says it is
@@ -141,57 +145,138 @@ net = { Start = function(n) first = n == "SmarterSuspension_Search" end, WriteSt
 util = { AddNetworkString = function() end }
 TOOL = {}
 dofile("lua/weapons/gmod_tool/stools/smarter_suspension.lua")
-local function player() return { ConCommand = function(_, c) cmds[#cmds + 1] = c end } end
-local function tool(b)
-	local ply = player()
-	return setmetatable({ SSBase = b, GetOwner = function() return ply end, GetClientNumber = function(_, k) return tonumber(TOOL.ClientConVar[k]) end,
-		GetClientInfo = function(_, k) return TOOL.ClientConVar[k] end }, { __index = TOOL })
+IsValid = function(x) return x ~= nil and x ~= false and x ~= noop and not (type(x) == "table" and (rawget(x, "removed") or rawget(x, "gone"))) end
+local function player() return { AddCleanup = function() end, ConCommand = function(_, c) cmds[#cmds + 1] = c end } end
+local function tool(b, ws, ply, set)
+	ply = ply or player()
+	return setmetatable({ SSBase = b, SSList = ws, GetOwner = function() return ply end, GetClientNumber = function(_, k) return set and set[k] or tonumber(TOOL.ClientConVar[k]) end,
+		GetClientInfo = function(_, k) return set and set[k] or TOOL.ClientConVar[k] end }, { __index = TOOL })
 end
-ok(tool(nil):SSOptimize() == false and notes[#notes]:find("baseplate first", 1, true), "no baseplate: says what to do")
-local b, ws = FLEET[2][2], FLEET[2][3]
-for _, w in ipairs(ws) do
-	w.GetCreator = function() end
-	b.Constraints[#b.Constraints + 1] = { Type = "AdvBallsocket", Ent1 = w, Ent2 = b, onlyrotation = 1, xmin = -180, xmax = 180,
-		ymin = -0.001, ymax = 0.001, zmin = -0.001, zmax = 0.001 }
+V.Angle = function() return {} end -- poses nobody reads here
+V.Distance = function(a, b) return (a - b):Length() end V.IsZero = function(a) return a:Length() == 0 end
+WorldToLocal = function(p, a) return p, a end LocalToWorld = WorldToLocal
+local function ready(f) -- a vehicle of the fleet with nothing worked out yet, standing still
+	local b, ws = f[2], f[3]
+	SS.ForgetTailor(b) SS.KeepOrdinary(b, nil) b.Constraints = {}
+	b.speed = 0
+	for _, e in ipairs({ b, unpack(ws) }) do
+		e.GetCreator = function() end e.SetCollisionGroup = function(s, g) s.group = g end e.GetCollisionGroup = function(s) return s.group or 0 end
+		local po = e:GetPhysicsObject()
+		e.SetPos, e.SetAngles, po.Wake = function() end, function() end, function() end
+		po.IsMoveable = function() return true end po.SetMass = function() end
+		po.GetVelocity = function() return Vector(b.speed, 0, 0) end po.GetAngleVelocity = function() return Vector() end
+	end
+	return b, ws
 end
-b.GetCreator = function() end
-local t = tool(b)
+local built, realBuild = {}, SS.Build
+SS.Build = function(ply, base, ...) built[#built + 1] = base return realBuild(ply, base, ...) end
+local parts = {} -- every constraint made
+local function con() local c = { Remove = function(s) s.removed = true end } parts[#parts + 1] = c return c end
+constraint = setmetatable({}, { __index = function() return function() return con() end end })
+ents = { Create = function() return noop end }
+local undos = {}
+undo = { Create = function() undos[#undos + 1] = { ents = {}, fns = {} } end, AddEntity = function(e) table.insert(undos[#undos].ents, e) end,
+	AddFunction = function(fn) table.insert(undos[#undos].fns, fn) end, SetPlayer = function() end, Finish = function() end }
+local function said(text) return table.concat(notes, "\n"):find(text, 1, true) ~= nil end
+local function reset() notes, cmds, shares, built, undos, parts = {}, {}, {}, {}, {}, {} now = now + 1 end
+
+ok(TOOL.SSOptimize == nil, "there is no Optimize any more")
+ok(tool(nil):SSBuild() == false and said("Right click your vehicle first"), "no vehicle: says what to do")
+
 SS.TailorTries = 60
 math.randomseed(5)
-ok(t:SSOptimize() == true and #t.SSList == #ws and not t.SSGen, "built vehicle: its wheels are picked up from the baseplate alone")
-local ticks = 0
-while #queue > 0 do ticks, now = ticks + 1, now + 0.015 table.remove(queue, 1)() end
-ok(ticks > 5, "the tries are spread over ticks: " .. ticks)
-local all = table.concat(cmds, "\n")
-ok(all:find('smarter_suspension_wheel_ratio "0"', 1, true) == nil and all:find('smarter_suspension_manual ""', 1, true) and all:find('smarter_suspension_use_optimized "1"', 1, true)
-	and not all:find("firmness", 1, true), "it is switched on, hand-set springs are closed and the player's Firmness stays: " .. all:gsub("\n", "; "))
-local said = table.concat(notes, "\n")
-ok(said:find("Test driving suspensions", 1, true) and said:find("Optimized: rough ground shakes it %d+%% less than ordinary springs"), "and the player is told: " .. said)
-ok(#shares > 5 and shares[#shares] == -1, "the screen is told how far it is, and when it ends")
-for i = 2, #shares - 1 do ok(shares[i] >= shares[i - 1] and shares[i] <= 1, "progress goes forward") end
-local p = SS.Plan(b, ws, { advanced = 0, firmness = 50, axles = 1 })
-ok(p.tailored and #p.warnings == 0, "what Build makes now is that suspension")
-
--- a second press takes the best so far, also from another tool gun of the same player; two players' searches share the time
-SS.ForgetTailor(b) SS.TailorTries, cmds, notes, shares = 100000, {}, {}, {}
-local b2, ws2 = FLEET[3][2], FLEET[3][3]
-for _, w in ipairs(ws2) do w.GetCreator = function() end end b2.GetCreator = function() end
-local one, two = tool(b), tool(b2)
-one.SSList, two.SSList = ws, ws2
-ok(one:SSOptimize() and two:SSOptimize() and #queue == 2, "two players search at once")
-for _ = 1, 60 do now = now + 0.015 table.remove(queue, 1)() end
-ok(#queue == 2, "both are still at it")
-now = now + 1
-local again = tool(b2) again.GetOwner = one.GetOwner again.SSList = ws2
-ok(again:SSOptimize() == true and #queue == 2, "a second press starts no second search")
-local left = 0
-while #queue > 0 and left < 20000 do left, now = left + 1, now + 0.015 table.remove(queue, 1)() if #queue == 1 then break end end
-said = table.concat(notes, "\n")
-ok(#queue == 1 and said:find("Taking the best suspension found so far", 1, true) and (said:find("Optimized", 1, true) or said:find("Ordinary springs suit", 1, true)), "it ends with the best so far: " .. said)
-two.GetOwner().gone = true
-IsValid = function(x) return x ~= nil and x ~= false and x ~= noop and not (type(x) == "table" and (rawget(x, "removed") or rawget(x, "gone"))) end
-while #queue > 0 and left < 20000 do left = left + 1 table.remove(queue, 1)() end
-ok(#queue == 0, "a search ends when its player leaves")
+do -- the whole journey, on a vehicle that is being driven when its suspension is ready
+	reset()
+	local b, ws = ready(FLEET[2])
+	ok(tool(b, ws):SSBuild() == true, "one press builds")
+	run(20, function() return said("Suspension built") end)
+	ok(#built == 1 and said("Suspension built") and said("Drive it now"), "it stands at once, and the player is told the rest comes by itself: " .. table.concat(notes, " // "))
+	b.speed = 200
+	local ticks = run(40000, function() return said("Stop for a second") end)
+	ok(ticks and ticks > 5, "the search is spread over ticks: " .. tostring(ticks))
+	run(400)
+	ok(#built == 1 and not said("Ride tuned"), "nothing is swapped under a moving vehicle")
+	b.speed = 0
+	run(40)
+	ok(#built == 1, "nor the moment it stops")
+	run(400, function() return said("Ride tuned") end)
+	ok(#built == 2 and said("Ride tuned"), "it is swapped in once it stands still: " .. table.concat(notes, " // "))
+	ok(#cmds == 0, "no lever of the player's was moved: " .. table.concat(cmds, "; "))
+	ok(#shares > 5 and shares[#shares] == -1, "the screen is told how far it is, and when it ends")
+	for i = 2, #shares - 1 do ok(shares[i] >= shares[i - 1] and shares[i] <= 1, "progress goes forward") end
+	local p = SS.Plan(b, ws, { advanced = 0, firmness = 50, axles = 1 })
+	ok(p.tailored and #p.warnings == 0, "what Build makes now is that suspension")
+	-- one press, one undo: it takes back what stands now
+	ok(#undos == 1, "the swap adds no undo of its own")
+	local alive = 0
+	for _, c in ipairs(parts) do if IsValid(c) then alive = alive + 1 end end
+	for _, fn in ipairs(undos[1].fns) do fn() end
+	for _, e in ipairs(undos[1].ents) do if IsValid(e) then e:Remove() end end
+	for _, c in ipairs(parts) do if IsValid(c) then alive = -1 end end
+	ok(alive > 0, "undo takes the swapped suspension away")
+	-- moving a lever and building again uses it at once, without another search
+	reset()
+	ok(tool(b, ws, nil, { firmness = 80 }):SSBuild() == true, "builds again with another Firmness")
+	run(400)
+	ok(#built == 1 and said("Tuned suspension built") and not said("Drive it now") and #shares == 0, "tuned from the start, nothing left to search: " .. table.concat(notes, " // "))
+end
+do -- building again while it is being tuned carries on with the same search, and what comes in has the newest levers
+	reset() SS.TailorTries = 60
+	local b, ws = ready(FLEET[3]) local ply = player()
+	tool(b, ws, ply):SSBuild() run(100)
+	tool(b, ws, ply, { firmness = 20 }):SSBuild()
+	local before = #shares
+	run(40000, function() return said("Ride tuned") or said("Ordinary springs suit") end)
+	local ends = 0 for _, s in ipairs(shares) do if s == -1 then ends = ends + 1 end end
+	ok(#built == 3 and ends == 1 and before >= 1, ("two presses, one search, one swap: %d builds, %d searches"):format(#built, ends))
+end
+do -- undone or removed before it is ready: nothing comes back
+	reset()
+	local b, ws = ready(FLEET[2])
+	tool(b, ws):SSBuild() run(20)
+	for _, c in ipairs(parts) do c:Remove() end
+	run(40000, function() return shares[#shares] == -1 end) run(200)
+	ok(#built == 1 and not said("Ride tuned"), "an undone suspension is not put back")
+	reset()
+	b, ws = ready(FLEET[2]) local t = tool(b, ws)
+	t:SSBuild() run(100) t:SSRemove()
+	ok(run(2000, function() return shares[#shares] == -1 end) and #built == 1, "Remove stops the search too")
+end
+do -- a player's vehicles wait for each other, two players share the time, and a search ends when its player leaves
+	reset() SS.TailorTries = 100000
+	local one, two = player(), player()
+	local b, ws = ready(FLEET[2]) tool(b, ws, one):SSBuild() now = now + 1
+	local b3, ws3 = ready(FLEET[4]) tool(b3, ws3, one):SSBuild()
+	local b2, ws2 = ready(FLEET[3]) tool(b2, ws2, two):SSBuild()
+	run(100)
+	ok(#built == 3 and #queue == 2, "three vehicles of two players: two searches at a time, got " .. #queue)
+	one.gone = true run(10)
+	ok(#queue == 1, "a search ends when its player leaves")
+	reset() SS.TailorTries = 60
+	tool(b, ws, two):SSBuild() two.gone = true run(10)
+	ok(#queue == 0, "and nothing is left running")
+	local three = player() now = now + 1
+	tool(b2, ws2, three):SSBuild()
+	ok(run(40000, function() return said("Ride tuned") or said("Ordinary springs suit") end), "someone else can have the same vehicle tuned afterwards")
+end
+do -- where nothing is steadier the build stays, says so once, and is not searched again
+	reset() SS.TailorTries = 60
+	local b, ws = ready(FLEET[9])
+	tool(b, ws):SSBuild()
+	run(40000, function() return said("Ordinary springs suit") end)
+	ok(#built == 1 and said("Ordinary springs suit"), "the build stays as it is: " .. table.concat(notes, " // "))
+	run(5) reset() tool(b, ws):SSBuild() run(100)
+	ok(#built == 1 and #shares == 0 and not said("Drive it now"), "building it again starts no search")
+end
+do -- no search where the player set the springs or holds the wheels
+	local b, ws = ready(FLEET[3])
+	for name, set in pairs({ ["car wheels"] = { axles = 0 }, ["a spring set by hand"] = { advanced = 1, manual = "frequency" }, ["the box off"] = { advanced = 1, use_optimized = 0 } }) do
+		reset() tool(b, ws, nil, set):SSBuild() run(100)
+		ok(#built == 1 and #shares == 0, name .. ": no search")
+	end
+	reset() tool(b, ws, nil, { use_optimized = 0 }):SSBuild() run(100)
+	ok(#shares > 0, "the box is in the advanced menu, so it does nothing while that is closed")
+end
 
 print(("any vehicle: %d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

@@ -472,7 +472,7 @@ SS.Build(ply, mbase, mws, { wheel_ratio = 2 })
 local allSet = true
 for _, w in ipairs(mws) do allSet = allSet and math.abs((setTo[w] or 0) - share) < 1e-6 and math.abs((stored[w] or 0) - share) < 1e-6 end
 ok(allSet, "ratio 2: the build sets every wheel's mass and stores it for dupes")
-ok(#undoFns == 2 and world(mws) == #mws, "the build's undo carries a mass restore and a no-collide restore")
+ok(#undoFns == 3 and world(mws) == #mws, "the build's undo carries a mass restore, a no-collide restore and what a later swap puts in")
 for _, fn in ipairs(undoFns) do fn() end
 ok(world(mws) == 0, "undo gives the wheels their collisions back")
 local restored = true

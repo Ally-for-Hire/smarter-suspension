@@ -424,17 +424,14 @@ function FX.DrawHUD(view)
 		hy = hy + h + S(6)
 	end
 	local job = FX.search
-	if job and now - job.at < 3 then -- Optimize at work: how far, and what it has found
-		local w, h, x = S(440), S(job.best > 0 and 52 or 34), ScrW() / 2
+	if job and now - job.at < 3 then -- a vehicle is being tuned in the background: how far
+		local w, h, x = S(440), S(34), ScrW() / 2
 		box(x - w / 2, hy, w, h)
-		shadowText(("Test driving suspensions: %d%%"):format(job.share * 100), "SSHL_Text", x, hy + S(6), AMBER, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
+		shadowText(("Tuning the ride: %d%%"):format(job.share * 100), "SSHL_Text", x, hy + S(6), AMBER, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
 		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 50)
 		surface.DrawRect(x - S(210), hy + S(25), S(420), S(3))
 		surface.SetDrawColor(AMBER.r, AMBER.g, AMBER.b, 230)
 		surface.DrawRect(x - S(210), hy + S(25), S(420) * smooth("search", job.share * 100) / 100, S(3))
-		if job.best > 0 then
-			shadowText(("Shakes %.0f\194\176/s so far, ordinary springs %.0f\194\176/s"):format(smooth("best", job.best), job.usual), "SSHL_Text", x, hy + S(31), WHITE, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP)
-		end
 		hy = hy + h + S(6)
 	end
 	if step == 1 then

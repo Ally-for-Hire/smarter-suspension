@@ -23,7 +23,7 @@ SmarterSuspension = {
 	FindBase = function(e) return e.root or e end,
 	FindWheels = function(b) return b.wheels or {} end,
 	GeneratedWheels = function() return {} end,
-	SettingsOf = function() end,
+	Plan = function() end, PlanGenerated = function() end, -- nothing to tune
 }
 TOOL = { ClientConVar = {} }
 local f = assert(loadfile(arg[1] or "lua/weapons/gmod_tool/stools/smarter_suspension.lua"))

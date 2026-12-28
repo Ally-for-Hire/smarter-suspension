@@ -2,23 +2,25 @@
 
 ## Unreleased
 
-- **A suspension worked out for your vehicle alone.** Optimize suspension for baseplate now goes on to work out where every
+- **No Optimize button any more: it happens by itself.** Build puts a working suspension under the vehicle at once, the tool tunes it in
+  the background while you drive, and swaps the result in the next time you stand still for a second. One undo takes it all back, and
+  no slider of yours is moved. The console command smarter_suspension_optimize is gone. Travel angle moved to the advanced menu.
+- **A suspension worked out for your vehicle alone.** The tool works out where every
   rope and spring ends, how stiff and how damped each one is, and the preload, by test driving hundreds of layouts in a model of
-  your vehicle, forwards and in reverse. It takes a few minutes while you play on. Press it again to take the best one so far, or
-  later to go on from there. On a dedicated server four player-built vehicles shook 15 to 35% less over bumps than on ordinary
+  your vehicle, forwards and in reverse. It takes a few minutes while you play on. On a dedicated server four player-built vehicles shook 15 to 35% less over bumps than on ordinary
   springs at Firmness 50, and hulls on wheels the tool makes 34 to 43% less, at up to 20% less speed over the bumps.
 - **Firmness and Steady in reverse choose afterwards,** without another search. Every position is another suspension that passed the
-  test drive, and the figures under the sliders say how far the hull leans and how much it shakes. Firmer never leans more. A dupe or
-  save keeps them all.
-- **As level as a plain Axis on flat ground, and calmer off it.** With the new tick box *Stand still on flat ground* (on), an optimized hull
+  test drive, and the figures under the sliders say how far the hull leans and how much it shakes. Firmer never leans more. An
+  AdvDupe2 dupe keeps them all.
+- **As level as a plain Axis on flat ground, and calmer off it.** With the new tick box *Stand still on flat ground* (on), a tuned hull
   hardly moves until a turn or stop is hard enough, while each wheel still gives way to a bump. On a dedicated server four vehicles
   of 500 to 3000 kg tipped 0.03 degrees at most driving straight, and over bumps shook 25 to 43% less than on an Axis.
 - **Up to 2.6 times the damping, for ordinary springs too.** The limit past which a spring or damper shakes the vehicle apart is now
   exact instead of a rule of thumb (player guide, Limits).
-- **Optimize may change wheel weight** (new tick box, off): off, your wheels keep the weight you gave them. Before, Optimize
+- **The tool may change wheel weight** (new tick box, off): off, your wheels keep the weight you gave them. Before, Optimize
   could set the Wheel mass slider without asking.
 - **Wheels the tool makes** get their weight from the search too. Wheels per side, Track length and Wheel size stay as you set them; on
-  automatic Optimize takes five a side. On thin baseplates the automatic wheels are bigger: the old ones got stuck on low obstacles.
+  automatic there are five a side. On thin baseplates the automatic wheels are bigger: the old ones got stuck on low obstacles.
 - **The warning about very light wheels is gone.** It was wrong: on a dedicated server 25 kg wheels under a 3000 kg hull did not chatter.
   They shook it 5 to 22% more over bumps than 50 kg ones, depending on the damping.
 - **Wheels no longer hit each other after changing the wheel type.** Going from linked sides to Remove and back to separate wheels left

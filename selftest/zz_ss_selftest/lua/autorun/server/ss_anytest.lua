@@ -1,5 +1,5 @@
 -- Any-vehicle test for Smarter Suspension (dedicated server only, needs data/ss_selftest/run_any.txt).
--- Six builds side by side, each tuned by SS.Optimize and built by SS.Build with what it returned:
+-- Six builds side by side, each built by SS.Build on the simple menu's settings:
 --   square (control), a baseplate turned 30 deg under its wheels (tyres, and spheres), one pitched 20 deg, a block of
 --   three times the plate's weight far off centre, and raised end wheels.
 -- At rest (6 s) each hull must keep the angle (1 deg) and height (2 units) it was built at. Then every wheel gets the
@@ -64,10 +64,8 @@ local function run()
 				wheels[#wheels + 1] = w
 			end
 		end
-		local best, err = SmarterSuspension.Optimize(hull, wheels, { advanced = 0, firmness = 50 })
-		if not best then check(false, "%s: optimize: %s", c.name, tostring(err)) else
-			local cfg = table.Copy(best.set)
-			cfg.advanced = 0
+		do
+			local cfg = { advanced = 0, firmness = 50, travel_angle = 10 }
 			local v = { c = c, hull = hull, wheels = wheels, z0 = hull:GetPos().z, up0 = hull:GetUp(), g = g, r = r }
 			local plan, why = SmarterSuspension.Build(nil, hull, wheels, cfg, function()
 				v.built = true
@@ -77,8 +75,7 @@ local function run()
 				end
 			end)
 			v.plan = plan
-			check(plan, "%s: builds (%s), Firmness %d, wheel mass %g, %d warnings", c.name, tostring(why and "ok"), best.set.firmness,
-				best.set.wheel_ratio, plan and #plan.warnings or -1)
+			check(plan, "%s: builds (%s), %d warnings", c.name, tostring(why and "ok"), plan and #plan.warnings or -1)
 			if plan then live[#live + 1] = v end
 		end
 	end

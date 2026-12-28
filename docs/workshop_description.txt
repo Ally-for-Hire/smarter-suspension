@@ -10,8 +10,8 @@ No more placing elastics one wheel at a time, guessing constants, and watching t
 Wheels picked, E + right click, and the tank drives off level:
 [img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/ingame.gif[/img]
 
-[h2]One button, worked out for your vehicle alone[/h2]
-Press Optimize suspension for baseplate and keep playing. For a few minutes the tool test drives hundreds of suspensions on a model of your vehicle, and works out where every rope and spring goes, how stiff and how damped. Then drag Firmness or Steady in reverse: every position is another suspension that passed the same test drive. Recorded on a server, the same baseplate over the same bumps:
+[h2]Worked out for your vehicle alone, while you drive[/h2]
+Build, and drive off. In the background the tool test drives hundreds of suspensions on a model of your vehicle, and works out where every rope and spring goes, how stiff and how damped. A few minutes later it swaps the best one in by itself, the next time you stand still. Then drag Firmness or Steady in reverse: every position is another suspension that passed the same test drive. Recorded on a server, the same baseplate over the same bumps:
 [img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/ride.gif[/img]
 
 [h2]Why it rides better[/h2]
@@ -24,7 +24,7 @@ Press Optimize suspension for baseplate and keep playing. For a few minutes the 
 [*][b]It holds your ride height.[/b] Springs are preloaded, so the hull sits level where you built it instead of sagging.
 [*][b]Built to stay stable.[/b] Damping and stiffness stay below the point where Source physics starts jittering light wheels or a light hull, and the tool tells you when it had to hold back.
 [*][b]Weight off centre, baseplate at an angle?[/b] It balances every wheel's load and lines the suspension up with the wheels.
-[*][b]A few sliders.[/b] Firmness, Ride height and Travel angle, plus the wheels it makes. Tick [i]Show every setting[/i] and open just the settings you want (frequency, damping, bump stops and more): the rest stays automatic. Hover any setting for what it does.
+[*][b]A few levers.[/b] Firmness, Steady in reverse, Ride height and Stand still on flat ground, plus the wheels it makes. Tick [i]Show every setting[/i] and open just the settings you want (frequency, damping, bump stops and more): the rest stays automatic. Hover any setting for what it does.
 [/list]
 
 [img]https://raw.githubusercontent.com/Ally-for-Hire/smarter-suspension/main/docs/images/compare.gif[/img]

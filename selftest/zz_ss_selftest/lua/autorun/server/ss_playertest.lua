@@ -3,7 +3,7 @@
 -- It follows the instructions, then makes the mistakes a new player makes. Every click records what it hit, every
 -- message the tool sent back and the state behind the HUD, so the words can be compared with what happens.
 -- A bot has no client: its settings are the tool's defaults, kept in a table here. Nothing is drawn.
--- Output: data/ss_selftest/player.json and "SS_PLAYER" log lines. Under 5 minutes with the server start.
+-- Output: data/ss_selftest/player.json and "SS_PLAYER" log lines. About 6 minutes with the server start.
 if not (game.IsDedicated() and file.Exists("ss_selftest/run_player.txt", "DATA")) then return end
 local Shape = include("smarter_suspension/wheel_shape.lua")
 local function log(fmt, ...) print("SS_PLAYER " .. string.format(fmt, ...)) end
@@ -17,6 +17,7 @@ local function check(cond, fmt, ...)
 	if not cond then out.pass = false end
 end
 
+local heard, swaps = {}, {} -- everything the tool said; baseplate -> how far its swap moved it
 local bot, buttons, aim, cv, said, journey = nil, 0, Angle(), { gmod_toolmode = MODE }, {}, ""
 
 local function hookPlayer()
@@ -31,13 +32,31 @@ local function hookPlayer()
 	end
 	local start, str, name = net.Start, net.WriteString, nil
 	net.Start = function(n, ...) name = n return start(n, ...) end
-	net.WriteString = function(s) if name == "SmarterSuspension_Notify" then said[#said + 1] = s end return str(s) end
+	net.WriteString = function(s) if name == "SmarterSuspension_Notify" then said[#said + 1] = s heard[#heard + 1] = s end return str(s) end
 	hook.Add("StartCommand", "ss_player", function(p, cmd)
 		if p ~= bot then return end
 		cmd:ClearMovement()
 		cmd:SetButtons(buttons)
 		cmd:SetViewAngles(aim)
 	end)
+end
+
+-- every swap, watched tick by tick for two seconds
+local function watchSwaps()
+	SmarterSuspension.TailorTries = 25 -- a short search: this is about the journey, not the ride
+	local swap = SmarterSuspension.Swap
+	function SmarterSuspension.Swap(ply, plan, onBuilt, ...)
+		local base = plan.base
+		local w = { frozen = not base:GetPhysicsObject():IsMoveable(), z = base:GetPos().z, up = base:GetUp(), hop = 0, tilt = 0, speed = 0, ends = CurTime() + 2 }
+		local id = "ss_swap_" .. base:EntIndex()
+		hook.Add("Tick", id, function()
+			if not IsValid(base) or CurTime() > w.ends then hook.Remove("Tick", id) return end
+			w.hop = math.max(w.hop, math.abs(base:GetPos().z - w.z))
+			w.tilt = math.max(w.tilt, math.deg(math.acos(math.min(1, base:GetUp():Dot(w.up)))))
+			w.speed = math.max(w.speed, base:GetVelocity():Length())
+		end)
+		return swap(ply, plan, function(p, ...) w.plan = p swaps[base] = w return onBuilt(p, ...) end, ...)
+	end
 end
 
 local wait = coroutine.yield -- seconds
@@ -219,7 +238,7 @@ local function story()
 	clear(e5)
 	onPlate("right click the plate", e5, IN_ATTACK2)
 	s = onPlate("E + R", e5, IN_RELOAD, IN_USE)
-	check(has(s, "removed 30 suspension"), "remove finds and frees the built wheels from the plate alone")
+	check(has(s, "suspension constraints") and not has(s, "removed 0 "), "remove finds and frees the built wheels from the plate alone")
 
 	journey = "picks wheels, then Shift clicks the plate"
 	local e6, x6, y6, g6 = plate(36)
@@ -237,18 +256,77 @@ local function story()
 	s = click("Shift + right click the armour", a7:GetPos() + Vector(-60, 0, 110), a7:GetPos(), IN_ATTACK2, IN_SPEED)
 	check(has(s, "makes these wheels"), "parented armour: the baseplate under it is picked")
 
-	journey = "optimize, then build"
-	local e8, _, _, g8 = plate(80)
+	-- one press, then nothing: the tool tunes the vehicle in the background and swaps the result in
+	journey = "own wheels, tuned in the background"
+	local e8, x8, y8, g8 = plate(36)
+	local w8 = wheelsFor(x8, y8, g8)
 	clear(e8)
-	s = press("Optimize button, nothing picked", "smarter_suspension_optimize")
-	check(has(s, "right click"), "optimize with nothing picked: told what to do")
 	onPlate("right click the plate", e8, IN_ATTACK2)
-	s = press("Optimize button", "smarter_suspension_optimize", 1.5)
-	check(has(s, "optimized"), "optimize works from a plain right click")
 	s = press("Build button", "smarter_suspension_build", 0.8)
-	check(has(s, "suspension built"), "the Build button builds")
+	check(has(s, "suspension built") and has(s, "in the background"), "the Build button builds and says the rest comes by itself")
 	unfreezeAll(e8)
-	settle("optimize, then build", e8, g8)
+	settle("own wheels, tuned", e8, g8)
+	journey = "made wheels, tuned in the background"
+	SmarterSuspension.TailorTries = 100 -- long enough to stand on its wheels before it is ready
+	local e9, _, _, g9 = plate(80)
+	clear(e9)
+	onPlate("Shift + right click the plate", e9, IN_ATTACK2, IN_SPEED)
+	press("Build button", "smarter_suspension_build", 0.8)
+	unfreezeAll(e9)
+	settle("made wheels, tuned", e9, g9)
+	local made = SmarterSuspension.GeneratedWheels(e9)
+	for _ = 1, 240 do if swaps[e8] and swaps[e9] then break end wait(1) end
+	wait(3)
+	for _, l in ipairs({ { "own wheels", e8 }, { "made wheels", e9 } }) do
+		local w = swaps[l[2]]
+		check(w ~= nil, "%s: swapped in by itself", l[1])
+		if w then
+			check(not w.frozen and w.hop < 1.5 and w.tilt < 1.5 and w.speed < 25, "%s: the swap moves the hull %.2f units, tilts it %.2f deg, at most %.1f units/s", l[1], w.hop, w.tilt, w.speed)
+			log("%s: held springs %s, %d constraints", l[1], tostring(w.plan.stations[1].stop ~= nil), w.plan.created)
+			check(w.plan.tailored ~= nil, "%s: with its own suspension", l[1])
+		end
+	end
+	local kept = #made > 0
+	for _, w in ipairs(made) do kept = kept and IsValid(w) end
+	check(kept, "the %d made wheels are the same props after the swap", #made)
+	for _, h in ipairs(heard) do log("heard: %s", h) end
+
+	journey = "dupes the tuned vehicle"
+	local e10, pasted -- AdvDupe2: the stock duplicator does not turn the bearings the way they were made
+	if AdvDupe2 and AdvDupe2.duplicator and AdvDupe2.duplicator.Copy then
+		local list, links = AdvDupe2.duplicator.Copy(bot, e8, {}, {}, e8:GetPos())
+		pasted = AdvDupe2.duplicator.Paste(bot, table.Copy(list), table.Copy(links), e8:GetPos() + Vector(900, 0, 40), Angle(0, 0, 0), nil, true)
+		for _, e in pairs(pasted) do
+			if e:GetModel() == PLATE then e10 = e end
+			local po = e:GetPhysicsObject()
+			po:EnableMotion(true) po:Wake()
+		end
+	end
+	check(IsValid(e10), "the paste has a baseplate")
+	wait(4)
+	if IsValid(e10) then
+		measure({ name = "the pasted tuned vehicle", e = e10, g = g8, lo = 5 })
+		check(math.abs((e10:GetPos().z - g8) - (e8:GetPos().z - g8)) < 1.5, "it stands as high as the one it was copied from: %.1f against %.1f", e10:GetPos().z - g8, e8:GetPos().z - g8)
+		local own = {}
+		for _, e in pairs(pasted) do if e ~= e10 then own[#own + 1] = e end end
+		local p = SmarterSuspension.Plan(e10, own, { advanced = 0, firmness = 50, travel_angle = 10 })
+		check(p and p.tailored and not SmarterSuspension.WantsTuning(p, { advanced = 0, firmness = 50 }), "and it is tuned already: nothing to search again")
+	end
+
+	journey = "undoes the tuned build"
+	local list, mine = undo.GetTable()[bot:UniqueID()] or {}, nil
+	for _, u in pairs(list) do
+		for _, w in ipairs(made) do if table.HasValue(u.Entities or {}, w) then mine = u end end
+	end
+	check(mine ~= nil, "the made vehicle has its undo")
+	if mine then
+		undo.Do_Undo(mine)
+		wait(0.5)
+		local left = 0
+		for _, w in ipairs(made) do if IsValid(w) then left = left + 1 end end
+		check(left == 0 and #SmarterSuspension.GeneratedWheels(e9) == 0, "one undo takes back wheels and tuned suspension (%d wheels left)", left)
+		for k, l in ipairs(later) do if l.e == e9 then table.remove(later, k) break end end
+	end
 
 	journey = "changes a setting on the standing vehicle"
 	cv[MODE .. "_gen_wheels"] = 3
@@ -269,6 +347,7 @@ hook.Add("InitPostEntity", "ss_player", function() timer.Simple(3, function()
 	bot = player.CreateNextBot("ss_player_bot")
 	for k, v in pairs(weapons.GetStored("gmod_tool").Tool[MODE].ClientConVar) do cv[MODE .. "_" .. k] = v end
 	hookPlayer()
+	watchSwaps()
 	local co, due = coroutine.create(story), CurTime() + 1
 	hook.Add("Tick", "ss_player", function()
 		if CurTime() < due then return end

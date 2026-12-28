@@ -375,18 +375,6 @@ for _, w in ipairs(created) do allGone = allGone and w.removed end
 ok(p3 == nil and e3 == "planned to fail" and allGone, "a failed build removes the wheels it spawned")
 SS.Build = realBuild
 
--- Optimize on a bare baseplate: plans the wheels the tool would make, spawns nothing, keeps the player's size and height
-do
-	local before = #created
-	local b = prop(2000, Vector(0, 0, 200), 90, 45, 3)
-	local r, err = SS.Optimize(b, nil, { advanced = 0, firmness = 0, gen_diameter = 40, gen_height = 25, gen_wheels = 8 })
-	ok(r, "optimizes generated wheels: " .. tostring(err))
-	ok(r and r.set.wheel_ratio == 0 and r.set.gen_wheels == 0 and r.set.firmness > 0 and #r.plan.warnings == 0,
-		"generated: firmness found, count automatic, wheel mass left to the layout")
-	ok(r and r.plan.gen.lay.d == 40 and r.plan.gen.lay.height == 25 and r.set.gen_diameter == nil, "generated: wheel size and hull height stay the player's")
-	ok(#created == before or created[#created].sphere == nil, "optimizing spawns no wheels")
-end
-
 -- the full search on a bare baseplate: count, spacing and weight chosen too, and both the preview and the build use it
 do
 	local b = prop(1200, Vector(0, 0, 200), 90, 45, 3)
@@ -395,14 +383,13 @@ do
 	local cfg = { advanced = 0, firmness = 50, axles = 1, travel_angle = 10, gen_height = 15, ride_offset = 5 }
 	SS.TailorTries = 100 math.randomseed(5)
 	local before = #created
-	local fig, other, set = SS.TailorGenerated(b, cfg)
+	local fig, other = SS.TailorGenerated(b, cfg)
 	ok(fig, "searches made wheels: " .. tostring(other))
 	ok(#created == before, "searching spawns no wheels")
 	if fig then
-		for k, v in pairs(set) do cfg[k] = v end
 		local p, err = SS.PlanGenerated(b, cfg)
 		ok(p and p.tailored, "the preview plans the found suspension: " .. tostring(err))
-		print(("made wheels: %d a side, %.0f kg each, %d constraints, %.1f against %.1f deg/s"):format(set.gen_wheels, p.stations[1].wheelMass, fig.constraints, fig.rate, other.rate))
+		print(("made wheels: %d a side, %.0f kg each, %d constraints, %.1f against %.1f deg/s"):format(p.gen.lay.n, p.stations[1].wheelMass, fig.constraints, fig.rate, other.rate))
 		ok(fig.move < other.move, "steadier than ordinary springs on the same wheels")
 		ok(#p.stations <= 10 and fig.constraints <= 50, "at most 11 physical props and 50 constraints")
 		ok(p.gen.lay.height == 20, "hull height and ride height stay the player's, got " .. p.gen.lay.height)
@@ -414,13 +401,12 @@ do
 			local held = (st.constant * st.preload - (st.stop and st.stop.k * st.stop.p or 0)) * d:Dot(path) / d:Length() / path:Dot(p.up)
 			ok(math.abs(held / st.load - 1) < 0.02, ("wheel %d carries its load at the height asked for: %.0f of %.0f"):format(i, held, st.load))
 		end
-		ok(set.gen_wheels == 5 and set.gen_length == nil and p.gen.lay.n == 5, "automatic: five a side on the automatic row")
+		ok(p.gen.lay.n == 5, "automatic: five a side on the automatic row")
 		ok(2 * p.gen.lay.half / (p.gen.lay.span * Lay.spreadFactor(5)) >= Lay.EASY - 1e-6, "which turns easily on the spot")
 		cfg.gen_wheels = 3
 		ok(not SS.PlanGenerated(b, cfg).tailored, "another wheel count hands back ordinary springs")
 		cfg.gen_length = 120 SS.TailorTries = 20
-		local f3, _, s3 = SS.TailorGenerated(b, cfg)
-		for k, v in pairs(s3 or {}) do cfg[k] = v end
+		local f3 = SS.TailorGenerated(b, cfg)
 		local p3 = SS.PlanGenerated(b, cfg)
 		ok(f3 and cfg.gen_wheels == 3 and cfg.gen_length == 120 and #p3.stations == 6 and p3.tailored, "Wheels and Track length set by the player stay as they are")
 	end

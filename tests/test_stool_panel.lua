@@ -66,33 +66,25 @@ log = {}
 panel.init = true
 TOOL.BuildCPanel(panel)
 local simple = of("slider")
-ok(#simple == 9 and simple[2][3] == "smarter_suspension_ride_reverse", "simple menu: the reverse dial stands under Firmness")
--- after Optimize they show how the suspension they pick rides
+ok(#simple == 8 and simple[2][3] == "smarter_suspension_ride_reverse", "simple menu: the reverse dial stands under Firmness")
+-- once the ride is tuned they show how the suspension they pick rides
 local firm, back = simple[1][6], simple[2][6]
-ok(back(50) == "Used once you press Optimize" and firm(50):find("^Balanced"), "before Optimize: the reverse dial says it does nothing yet, Firmness speaks for ordinary springs")
+ok(back(50) == "Works once the ride is tuned" and firm(50):find("^Balanced"), "before that: the reverse dial says it does nothing yet, Firmness speaks for ordinary springs")
 SmarterSuspensionFX.view = { kept = true }
-ok(back(0) == "Ordinary springs suit this vehicle", "and when Optimize kept ordinary springs")
+ok(back(0) == "Ordinary springs suit this vehicle", "and when nothing was steadier than ordinary springs")
 SmarterSuspensionFX.view = { feel = { 12.4, 17.5, 1.8, 1.2, 1.8, 31.5 }, weighs = true, stations = { { wm = 40 } } }
 ok(firm(50) == "Leans 1.8\194\176, shakes 12\194\176/s (was 32)", "Firmness shows lean, shake and what ordinary springs would do: " .. firm(50))
 ok(back(50) == "Reverse 18\194\176/s, forward 12\194\176/s", "the reverse dial shows both ways: " .. back(50))
-ok(simple[4][6](10) == "Set by the optimized suspension" and simple[5][6](0) == "Optimize chose 40 kg each", "Travel angle and Wheel mass say what Optimize set")
+ok(simple[4][6](0) == "Tuning chose 40 kg each", "Wheel mass says what tuning set")
 ok(#firm(50) <= 40 and #back(50) <= 40, "these fit the slider")
 SmarterSuspensionFX.view = nil
 table.remove(simple, 2)
+table.insert(simple, 3, {}) -- (where Travel angle stood: it is in the advanced menu now)
 ok(#simple == 8 and simple[1][3] == "smarter_suspension_firmness" and simple[2][3] == "smarter_suspension_ride_offset"
-	and simple[3][3] == "smarter_suspension_travel_angle" and simple[4][3] == "smarter_suspension_wheel_ratio"
+	and simple[4][3] == "smarter_suspension_wheel_ratio"
 	and simple[5][3] == "smarter_suspension_gen_length" and simple[6][3] == "smarter_suspension_gen_wheels"
 	and simple[7][3] == "smarter_suspension_gen_diameter" and simple[8][3] == "smarter_suspension_gen_height",
-	"simple menu: Firmness, Ride height, Travel angle, Wheel mass, then Track length, Wheels per side, Wheel size, Hull height")
--- the Optimize button says how far it is while a search runs
-ok(of("button")[2][2] == "Optimize suspension for baseplate", "at rest it says what it does")
-SmarterSuspensionFX.search = { share = 0.42, at = 99 }
-TOOL.BuildCPanel(panel)
-ok(of("button")[2][2] == "Optimizing 42%: press to finish now", "while it works it says how far it is: " .. of("button")[2][2])
-SmarterSuspensionFX.search = { share = 0.42, at = 90 } -- the server went quiet
-TOOL.BuildCPanel(panel)
-ok(of("button")[2][2] == "Optimize suspension for baseplate", "a search that went quiet is not shown for ever")
-SmarterSuspensionFX.search = nil
+	"simple menu: Firmness, Ride height, Wheel mass, then Track length, Wheels per side, Wheel size, Hull height")
 -- the generated-wheel sliders say what 0 (automatic) chose, from the server's plan of the picked hull
 SmarterSuspensionFX.view = { gen = { n = 5, d = 48, w = 17, height = 29, row = 170, match = 0.909 } }
 ok(simple[5][6](0) == "Auto: 170 long, under the weight" and simple[6][6](0) == "Auto: 5 a side, 91% like a track"
@@ -110,7 +102,7 @@ ok(simple[4][6](0) == "Auto: 90 kg each", "wheel mass at 0 names the mass the to
 SmarterSuspensionFX.view = nil
 ok(of("button")[1].panel.tip:find("Shift + right click", 1, true), "Build says how to have the wheels made")
 ok(#of("note") == 0 and #of("knob") == 0, "simple menu: no text blocks, no dropdowns")
-ok(#of("button") == 3 and of("button")[2][3] == "smarter_suspension_optimize", "simple menu: Build, Optimize and Remove")
+ok(#of("button") == 2 and of("button")[1][3] == "smarter_suspension_build" and of("button")[2][3] == "smarter_suspension_remove", "simple menu: Build and Remove, nothing else to press")
 local wc, hasBox, sockets = {}, false, false
 for _, e in ipairs(log) do
 	if e[1] == "check" and e[3] == "smarter_suspension_axles" then wc[e[4]] = e[2] end
@@ -185,10 +177,10 @@ panel.init = true
 TOOL.BuildCPanel(panel)
 TOOL.BuildCPanel(panel)
 ok(#of("header") == 1, "building the same panel twice leaves one header, got " .. #of("header"))
-ok(#of("button") == 3, "building the same panel twice leaves one Build, one Optimize and one Remove, got " .. #of("button"))
+ok(#of("button") == 2, "building the same panel twice leaves one Build and one Remove, got " .. #of("button"))
 cv.smarter_suspension_advanced = 0
 callbacks.smarter_suspension_advanced()
-ok(#of("header") == 1 and #of("button") == 3, "ticking the box on an open menu replaces it, not adds to it")
+ok(#of("header") == 1 and #of("button") == 2, "ticking the box on an open menu replaces it, not adds to it")
 
 print(("%d checks, %d failures"):format(checks, fails))
 if fails > 0 then os.exit(1) end

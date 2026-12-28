@@ -34,8 +34,9 @@ for f in tests/*.lua; do luajit "$f" || break; done
 - `luajit tests/test_plan_simple.lua` runs the server plan in both modes on stand-in entities.
 - `luajit tests/test_tailor.lua` searches a suspension for three very different vehicles and checks every limit it must keep.
 - `luajit tests/test_tailor_fleet.lua` does the same through the tool's own planning on fifteen odd vehicles.
-- `luajit tests/test_any_vehicle.lua` plans and optimizes fifteen odd vehicles (weight off centre, tilted and turned
-  baseplates, raised sprockets, a trike, 30 kg to 40 t) and presses the Optimize button on stand-ins.
+- `luajit tests/test_any_vehicle.lua` plans fifteen odd vehicles (weight off centre, tilted and turned
+  baseplates, raised sprockets, a trike, 30 kg to 40 t) and presses Build on stand-ins: tuned in the background, swapped in
+  when the vehicle stands still, undone, built again, two players at once.
 - `luajit tests/test_wheel_cap.lua` checks the server wheel cap (`smarter_suspension_max_wheels`).
 - `luajit tests/test_combinations.lua` plans every menu and slider extreme on six vehicles and checks values and warnings.
 - `luajit tests/test_hostile.lua` feeds the plan and the dupe mass data values no slider can send.
@@ -73,7 +74,8 @@ for f in tests/*.lua; do luajit "$f" || break; done
   Hull height, level, every wheel on the ground; then a set count and height, dupes keeping a wheel's size and mass,
   one undo removing everything, and building again replacing the wheels; a top-heavy hull (1500 kg block on the plate)
   and the plain one are shoved sideways at 400 units/s and must slide, not roll. `run_player.txt` gives a bot the real tool gun and real
-  key presses, follows the instructions and then makes a new player's mistakes, and checks each is answered. `run_any.txt` optimizes, builds and
+  key presses, follows the instructions and then makes a new player's mistakes, and checks each is answered. It also waits for
+  the background tuning and measures how far the swap moves the hull. `run_any.txt` builds and
   drives six odd vehicles (turned and pitched baseplates, weight off centre, raised wheels) and checks they rest as
   built and roll straight. `run_grip.txt` slides blocks of tyre
   materials on the map's ground and measures their friction against the product, smaller and mean of the two

@@ -32,7 +32,9 @@ local function carries(p, name)
 	ok(off < 1e-3, ("%s: every spring holds its wheel at the height asked for (%.4f off)"):format(name, off))
 end
 local made, seen = 0, {}
-for _, f in ipairs(FLEET) do
+-- FLEET_PART=k/n runs every n-th vehicle, to share the work out; the parts' `key` lines must then all differ
+local part, of = (os.getenv("FLEET_PART") or "1/1"):match("(%d+)/(%d+)") part, of = tonumber(part), tonumber(of)
+for index, f in ipairs(FLEET) do if (index - part) % of == 0 then
 	local name, b, ws = f[1], f[2], f[3]
 	local cfg = { advanced = 0, firmness = 50, axles = 1, travel_angle = 10, tune_mass = 1 }
 	math.randomseed(tonumber(arg and arg[2]) or 5)
@@ -52,7 +54,7 @@ for _, f in ipairs(FLEET) do
 		ok(p.tailored and p.stations[1].arms, name .. ": the plan uses it")
 		carries(p, name)
 		ok(#p.warnings <= #before.warnings, name .. ": adds no warning (" .. tostring(p.warnings[1]) .. ")")
-		local key = ("%.1f %.1f %.1f"):format(p.stations[1].springL.x, p.stations[1].springL.z, p.stations[1].constant) ok(not seen[key], name .. ": its own suspension") seen[key] = true
+		local key = ("%.1f %.1f %.1f"):format(p.stations[1].springL.x, p.stations[1].springL.z, p.stations[1].constant) ok(not seen[key], name .. ": its own suspension") seen[key] = true print("key " .. key)
 		ok(not SS.Plan(b, ws, with(cfg, { use_optimized = 0 })).tailored, name .. ": the tick box hands back ordinary springs")
 		-- Firmness and Steady in reverse work without searching again; every position is built on the wheels it was tested with, whatever was built before it
 		local real, worst, leans = {}, 0, {}
@@ -76,7 +78,7 @@ for _, f in ipairs(FLEET) do
 			if x.tailored then
 				carries(x, name .. (" at %+d"):format(h))
 				ok(math.abs((p.stations[1].centerL - x.stations[1].centerL):Dot(p.up) - h) < 1e-6, ("%s: rides %+d"):format(name, h))
-			else ok(type(x.warnings[1]) == "string", name .. ": says why not") end
+			else ok(type(x.notes[1]) == "string", name .. ": says why not") end
 		end
 		-- a dupe: nothing but the record comes along, and the same vehicle gets the same suspension without a search
 		local record = b.EntityMods[MOD].s
@@ -88,8 +90,8 @@ for _, f in ipairs(FLEET) do
 		if y and y.tailored then carries(y, name .. ", dupe") end
 		SS.ForgetTailor(b)
 	end
-end
-do -- by default the player's wheels keep their weight
+end end
+if part == 1 then -- by default the player's wheels keep their weight
 	local b, ws = FLEET[3][2], FLEET[3][3] math.randomseed(5)
 	local cfg = { advanced = 0, firmness = 50, axles = 1, travel_angle = 10 }
 	local fig, other = SS.Tailor(b, ws, cfg) local p, kept = SS.Plan(b, ws, cfg), true
@@ -110,7 +112,7 @@ do -- by default the player's wheels keep their weight
 		b.WorldToLocal = old
 		for _, w in ipairs(ws) do w.Constraints[#w.Constraints] = nil end
 		-- what cannot be kept says why
-		local function why(c, list) local x = SS.Plan(b, list or ws, with(cfg, c)) return not x.tailored and x.warnings[1] or "used" end
+		local function why(c, list) local x = SS.Plan(b, list or ws, with(cfg, c)) return not x.tailored and x.notes[1] or "used" end
 		ok(why({ axles = 0 }):find("car wheels", 1, true), "car wheels: " .. why({ axles = 0 }))
 		ok(why({ advanced = 1, manual = "override_constant", override_constant = 20000 }):find("a spring setting is open", 1, true), "a hand-set spring: " .. why({ advanced = 1, manual = "override_constant", override_constant = 20000 }))
 		ok(why({}, { ws[1], ws[2], ws[4], ws[5] }):find("other wheels are picked", 1, true), "fewer wheels: " .. why({}, { ws[1], ws[2], ws[4], ws[5] }))
@@ -130,8 +132,8 @@ do -- by default the player's wheels keep their weight
 		end
 		for _, odd in ipairs({ { s = 5 }, { s = ("1 "):rep(40000) }, {}, "text" }) do modifiers[MOD](nil, setmetatable({}, { __index = b }), odd) checks = checks + 1 end
 	end
-	local r = SS.Optimize(b, ws, cfg) ok(r.set.wheel_ratio == 0, "and Optimize leaves the Wheel mass slider alone")
+	ok(SS.WantsTuning(SS.Plan(b, ws, with(cfg, { tune_mass = 1 })), with(cfg, { tune_mass = 1 })), "letting the tool set the wheel weight is worth another search")
 end
-ok(made >= 8, "most of the fleet gets its own suspension, got " .. made)
+ok(of > 1 or made >= 8, "most of the fleet gets its own suspension, got " .. made)
 print(("test_tailor_fleet: %d of %d tailored, %d checks, %d failures"):format(made, #FLEET, checks, fails))
 os.exit(fails == 0 and 0 or 1)
